@@ -109,6 +109,39 @@ class VmTasksTest extends AbstractXoStubTest {
     }
 
     @Test
+    void create_vm_reads_the_task_id_from_a_body_without_location() throws Exception {
+        stub.on("POST", "/pools/pool-1/actions/create_vm", Response.json(202, "{\"taskId\":\"t1\"}"));
+        taskSucceeds("t1", "\"vm-plain\"");
+
+        var output = CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .poolId(prop("pool-1")).template(prop("tpl-1")).build().run(runContext());
+
+        assertThat(output.getTaskId(), is("t1"));
+        assertThat(output.getVmId(), is("vm-plain"));
+    }
+
+    @Test
+    void create_vm_reads_the_task_id_from_the_location_alone() throws Exception {
+        stub.on("POST", "/pools/pool-1/actions/create_vm", new Response(202, "", Map.of("Location", "/rest/v0/tasks/t1")));
+        taskSucceeds("t1", "{\"id\":\"vm-new\"}");
+
+        var output = CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .poolId(prop("pool-1")).template(prop("tpl-1")).build().run(runContext());
+
+        assertThat(output.getVmId(), is("vm-new"));
+    }
+
+    @Test
+    void update_vm_rejects_unknown_property_keys_naming_the_key() {
+        var e = assertThrows(IllegalArgumentException.class, () -> UpdateVm.builder().id(id()).type(UpdateVm.class.getName()).url(prop(stub.url()))
+            .token(prop(TOKEN)).vmId(prop("vm-1")).properties(prop(Map.of("name_label", "x"))).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("'name_label'"));
+        assertThat(e.getMessage(), containsString("nameLabel"));
+        assertThat(stub.requests(), hasSize(0));
+    }
+
+    @Test
     void create_vm_without_waiting_has_no_vm_id() throws Exception {
         stub.on("POST", "/pools/pool-1/actions/create_vm", Response.accepted("t1"));
 

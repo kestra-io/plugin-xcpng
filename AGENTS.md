@@ -19,7 +19,7 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `xcpng`: connection, client factory, task waiting and base classes (no task or trigger lives in the root package).
 - `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.task`: the tasks.
 
-The client is the official generated SDK `tech.vates:xenorchestra-generated-sdk` (package `tech.vates.xenorchestra.client`). Jackson is excluded from the SDK dependency because Kestra core provides it. The SDK types some actions as `void`, so those tasks call the `*WithHttpInfo` variant and read the XO task id from the `Location` header.
+The client is the official generated SDK `tech.vates:xenorchestra-generated-sdk` (package `tech.vates.xenorchestra.client`). Jackson is excluded from the SDK dependency because Kestra core provides it. The SDK types clone and snapshot as `void`, drops the 202 body, and mis-deserializes the `create_vm` answer, so `XoActions` posts those actions over the SDK's own HTTP client and reads the XO task id from the `{"taskId"}` body first, with the `Location` header as a fallback. `XoTaskWaiter` also reads tasks as raw JSON, because the task `result` can be an object or a plain id.
 
 Credentials: `token` (preferred) or `username` with `password`, never both. `insecure: true` installs a trust-all `SSLContext` on that task's HTTP client only.
 
@@ -28,6 +28,7 @@ Credentials: `token` (preferred) or `username` with `password`, never both. `ins
 - `io.kestra.plugin.xcpng.AbstractXoTask`: connection properties (`url`, `token`, `username`, `password`, `insecure`).
 - `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout`, and aborts the XO task on `kill()`.
 - `io.kestra.plugin.xcpng.AbstractXoList`: `fields`, `filter`, `limit` and `fetchType` for the `List*` tasks.
+- `io.kestra.plugin.xcpng.XoActions`: raw POST and GET helpers (task id from body, then `Location`).
 - `io.kestra.plugin.xcpng.XoTaskWaiter`: long-polls `GET /tasks/{id}?wait=true`.
 - `io.kestra.plugin.xcpng.XoConnection` / `XoClientFactory`: validate the properties and build the SDK client.
 - `io.kestra.plugin.xcpng.XoErrors`: maps SDK exceptions to actionable messages.

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class XoUrlsTest {
@@ -35,5 +36,9 @@ class XoUrlsTest {
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("xo.example.org"));
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("ftp://xo.example.org"));
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://bad host"));
+        assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://xo.example.org?x=1"));
+        assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://xo.example.org/#frag"));
+        var e = assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://admin:secret@xo.example.org"));
+        assertThat(e.getMessage(), not(containsString("secret")));
     }
 }

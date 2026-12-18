@@ -17,6 +17,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import tech.vates.xenorchestra.client.ApiClient;
 import tech.vates.xenorchestra.client.model.CloneVmRequest;
 import tech.vates.xenorchestra.client.model.CloneVmRequestAnyOf;
 import tech.vates.xenorchestra.client.model.CloneVmRequestAnyOf1;
@@ -98,7 +99,7 @@ public class CloneVm extends AbstractXoAsyncTask implements RunnableTask<CloneVm
         }
 
         var client = connect(runContext);
-        var taskId = XoActions.postForTaskId(client, "clone VM " + rVmId, "/vms/" + rVmId + "/actions/clone", request);
+        var taskId = XoActions.postForTaskId(client, "clone VM " + rVmId, "/vms/" + ApiClient.urlEncode(rVmId) + "/actions/clone", request);
         var result = await(runContext, client, taskId);
 
         return Output.builder().taskId(result.taskId()).status(result.status()).vmId(result.resultId()).build();

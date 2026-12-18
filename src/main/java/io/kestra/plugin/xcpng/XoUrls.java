@@ -35,6 +35,12 @@ final class XoUrls {
             throw new IllegalArgumentException("'url' must be an absolute http(s) URL, e.g. https://xo.example.org, but was: " + url);
         }
 
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
+            throw new IllegalArgumentException(
+                "'url' must not contain a query string, a fragment or credentials (user:password@): pass the token or username and password in their own properties. Got: " + url.replaceAll("//[^/@]*@", "//***@")
+            );
+        }
+
         return cleaned + REST_PATH;
     }
 }

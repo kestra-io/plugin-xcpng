@@ -7,8 +7,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoAsyncTask;
-import io.kestra.plugin.xcpng.XoErrors;
-import io.kestra.plugin.xcpng.XoLocations;
+import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoTaskOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -17,7 +16,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import tech.vates.xenorchestra.client.model.CreateActionReturnTypeBackupArchiveDiskMountAnyOf;
+import tech.vates.xenorchestra.client.ApiClient;
 import tech.vates.xenorchestra.client.model.UnbrandCreateVmBody;
 import tech.vates.xenorchestra.client.model.UnbrandCreateVmBodyInstall;
 import tech.vates.xenorchestra.client.model.UnbrandCreateVmBodyVdisInner;
@@ -185,14 +184,7 @@ public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<Create
             throw new IllegalArgumentException("Invalid 'vdis', 'vifs' or 'install' value: " + e.getMessage(), e);
         }
 
-        var response = XoErrors.call("create VM in pool " + rPoolId, () -> client.pools().createVmWithHttpInfo(rPoolId, body, null));
-
-        var taskId = XoLocations.taskId(response.getHeaders()).orElse(null);
-        if (taskId == null && response.getData() != null
-            && response.getData().getActualInstance() instanceof CreateActionReturnTypeBackupArchiveDiskMountAnyOf withTask) {
-            taskId = withTask.getTaskId();
-        }
-
+        var taskId = XoActions.postForTaskId(client, "create VM in pool " + rPoolId, "/pools/" + ApiClient.urlEncode(rPoolId) + "/actions/create_vm", body);
         var result = await(runContext, client, taskId);
         var vmId = result.resultId();
         runContext.logger().info("Xen Orchestra task {} is {}, VM id: {}", result.taskId(), result.status(), vmId);

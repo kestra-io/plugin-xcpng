@@ -1,7 +1,6 @@
 package io.kestra.plugin.xcpng;
 
 import tech.vates.xenorchestra.client.ApiClient;
-import tech.vates.xenorchestra.client.api.PoolsApi;
 import tech.vates.xenorchestra.client.api.TasksApi;
 import tech.vates.xenorchestra.client.api.VmsApi;
 
@@ -13,13 +12,11 @@ public final class XoClient {
     private final ApiClient apiClient;
     private final VmsApi vms;
     private final TasksApi tasks;
-    private final PoolsApi pools;
 
     XoClient(ApiClient apiClient) {
         this.apiClient = apiClient;
         this.vms = new VmsApi(apiClient);
         this.tasks = new TasksApi(apiClient);
-        this.pools = new PoolsApi(apiClient);
     }
 
     public ApiClient apiClient() {
@@ -28,10 +25,6 @@ public final class XoClient {
 
     public VmsApi vms() {
         return vms;
-    }
-
-    public PoolsApi pools() {
-        return pools;
     }
 
     public TasksApi tasks() {

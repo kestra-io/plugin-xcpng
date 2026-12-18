@@ -21,15 +21,15 @@ public record XoConnection(
     static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
 
     public static XoConnection of(RunContext runContext, XoConnectionInterface properties) throws IllegalVariableEvaluationException {
-        var url = runContext.render(properties.getUrl()).as(String.class).orElse(null);
-        var token = runContext.render(properties.getToken()).as(String.class).orElse(null);
-        var username = runContext.render(properties.getUsername()).as(String.class).orElse(null);
-        var password = runContext.render(properties.getPassword()).as(String.class).orElse(null);
-        var insecure = runContext.render(properties.getInsecure()).as(Boolean.class).orElse(false);
+        var rUrl = runContext.render(properties.getUrl()).as(String.class).orElse(null);
+        var rToken = runContext.render(properties.getToken()).as(String.class).orElse(null);
+        var rUsername = runContext.render(properties.getUsername()).as(String.class).orElse(null);
+        var rPassword = runContext.render(properties.getPassword()).as(String.class).orElse(null);
+        var rInsecure = runContext.render(properties.getInsecure()).as(Boolean.class).orElse(false);
 
-        XoAuth.validate(token, username, password);
+        XoAuth.validate(rToken, rUsername, rPassword);
 
-        return new XoConnection(XoUrls.restBaseUri(url), token, username, password, insecure, CONNECT_TIMEOUT, READ_TIMEOUT);
+        return new XoConnection(XoUrls.restBaseUri(rUrl), rToken, rUsername, rPassword, rInsecure, CONNECT_TIMEOUT, READ_TIMEOUT);
     }
 
     @Override

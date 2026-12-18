@@ -31,6 +31,8 @@ tasks:
 
 In Enterprise Edition, a [Policy](https://kestra.io/docs/enterprise/governance/policies) can inject these values into every task. See the [plugin defaults removal](https://kestra.io/docs/migration-guide/v2.0.0/plugin-defaults-removed) migration page.
 
+The calls go straight from the worker to the `url`, so they are not covered by Kestra's HTTP allow-list: restrict outbound access at the network level if you need to. The `url` must not carry a query string, a fragment or `user:password@` credentials.
+
 A non-admin token is limited by its XO ACLs and RBAC privileges. A `403` error means the user lacks the permission listed in the task description.
 
 ## Asynchronous actions

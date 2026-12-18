@@ -16,7 +16,7 @@ public class XoTaskOutput implements Output {
 
     @Schema(
         title = "XO task status",
-        description = "One of `pending`, `success`, `failure` or `interrupted`. It is `pending` when `waitForCompletion` is `false`."
+        description = "`success` once the XO task has finished, or `pending` when `waitForCompletion` is `false`. A failed or interrupted XO task fails the Kestra task instead."
     )
     private final String status;
 }

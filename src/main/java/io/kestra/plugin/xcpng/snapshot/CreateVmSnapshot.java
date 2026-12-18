@@ -16,6 +16,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import tech.vates.xenorchestra.client.ApiClient;
 import tech.vates.xenorchestra.client.model.SnapshotVmRequest;
 
 @SuperBuilder
@@ -66,7 +67,7 @@ public class CreateVmSnapshot extends AbstractXoAsyncTask implements RunnableTas
         var request = new SnapshotVmRequest().nameLabel(runContext.render(nameLabel).as(String.class).orElse(null));
 
         var client = connect(runContext);
-        var taskId = XoActions.postForTaskId(client, "snapshot VM " + rVmId, "/vms/" + rVmId + "/actions/snapshot", request);
+        var taskId = XoActions.postForTaskId(client, "snapshot VM " + rVmId, "/vms/" + ApiClient.urlEncode(rVmId) + "/actions/snapshot", request);
         var result = await(runContext, client, taskId);
 
         return Output.builder().taskId(result.taskId()).status(result.status()).snapshotId(result.resultId()).build();

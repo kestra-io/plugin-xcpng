@@ -1,5 +1,7 @@
 package io.kestra.plugin.xcpng.vm;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -20,6 +22,7 @@ import tech.vates.xenorchestra.client.model.UpdateVmRequestBody;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @SuperBuilder
 @ToString
@@ -107,8 +110,16 @@ public class UpdateVm extends AbstractXoTask implements RunnableTask<VoidOutput>
 
         UpdateVmRequestBody body;
         try {
-            body = rProperties.isEmpty() ? new UpdateVmRequestBody() : mapper.convertValue(rProperties, UpdateVmRequestBody.class);
+            body = rProperties.isEmpty()
+                ? new UpdateVmRequestBody()
+                : mapper.copy().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).convertValue(rProperties, UpdateVmRequestBody.class);
         } catch (IllegalArgumentException e) {
+            if (e.getCause() instanceof UnrecognizedPropertyException unknown) {
+                throw new IllegalArgumentException(
+                    "Unknown key '" + unknown.getPropertyName() + "' in 'properties'. Use the camelCase field names of the XO PATCH /vms/{id} body, one of: "
+                        + unknown.getKnownPropertyIds().stream().map(Object::toString).sorted().collect(Collectors.joining(", ")), e
+                );
+            }
             throw new IllegalArgumentException("Invalid 'properties' value: " + e.getMessage(), e);
         }
         runContext.render(nameLabel).as(String.class).ifPresent(body::setNameLabel);

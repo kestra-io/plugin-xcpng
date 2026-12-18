@@ -3,20 +3,25 @@ package io.kestra.plugin.xcpng;
 import java.util.Map;
 
 /**
- * Final or current state of an XO task. {@code status} is the XO value: pending, success, failure or interrupted.
+ * State of an XO task. {@code status} is pending, success, failure or interrupted. {@code result} is whatever XO
+ * reports: an object, a plain value such as the id of a created object, or null.
  */
-public record XoTaskResult(String taskId, String status, Map<String, Object> result) {
+public record XoTaskResult(String taskId, String status, Object result) {
     static final String PENDING = "pending";
 
     public static XoTaskResult pending(String taskId) {
-        return new XoTaskResult(taskId, PENDING, Map.of());
+        return new XoTaskResult(taskId, PENDING, null);
     }
 
     /**
-     * XO tasks that create an object (VM, snapshot, clone) put its id in the task result.
+     * Id of the object a task created (VM, snapshot, clone): the result itself when it is a plain value, or its {@code id} entry.
      */
     public String resultId() {
-        var id = result.get("id");
-        return id == null ? null : id.toString();
+        return switch (result) {
+            case String id -> id;
+            case Number id -> id.toString();
+            case Map<?, ?> map when map.get("id") != null -> map.get("id").toString();
+            case null, default -> null;
+        };
     }
 }

@@ -18,10 +18,6 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * Base for tasks that start an XO action. XO answers 202 with a task id; this class optionally waits for it
- * and aborts it on the XO side when the Kestra execution is killed.
- */
 @SuperBuilder
 @ToString
 @EqualsAndHashCode
@@ -60,9 +56,6 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     @ToString.Exclude
     private final transient AtomicBoolean isKilled = new AtomicBoolean(false);
 
-    /**
-     * Follows the XO task according to {@code waitForCompletion}. Registers the abort hook used by {@link #kill()} while waiting.
-     */
     protected XoTaskResult await(RunContext runContext, XoClient client, String taskId) throws Exception {
         var logger = runContext.logger();
         if (taskId == null || taskId.isBlank()) {
@@ -74,10 +67,10 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
             return XoTaskResult.pending(taskId);
         }
 
-        var timeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(30));
+        var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(30));
         killable.set(() -> abort(client, taskId, logger));
         try {
-            return new XoTaskWaiter(client, logger).await(taskId, timeout);
+            return new XoTaskWaiter(client, logger).await(taskId, rTimeout);
         } catch (IllegalStateException e) {
             logger.error("Xen Orchestra task {} did not complete: {}", taskId, e.getMessage());
             throw e;
@@ -86,9 +79,6 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
         }
     }
 
-    /**
-     * Implements {@code WorkerJobLifecycle#kill()} for the concrete {@code RunnableTask} subclasses.
-     */
     public void kill() {
         if (isKilled.compareAndSet(false, true)) {
             var abort = killable.get();

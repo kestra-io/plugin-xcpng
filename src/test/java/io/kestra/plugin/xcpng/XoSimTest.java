@@ -3,6 +3,7 @@ package io.kestra.plugin.xcpng;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.xcpng.snapshot.CreateVmSnapshot;
 import io.kestra.plugin.xcpng.snapshot.ListVmSnapshots;
 import io.kestra.plugin.xcpng.template.ListTemplates;
@@ -50,7 +51,7 @@ class XoSimTest {
 
     @Test
     void list_vms() throws Exception {
-        var output = ListVms.builder().id("sim-list-vms").type(ListVms.class.getName())
+        var output = ListVms.builder().id(IdUtils.create()).type(ListVms.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
             .run(runContextFactory.of(Map.of()));
 
@@ -60,7 +61,7 @@ class XoSimTest {
 
     @Test
     void list_vms_with_a_fields_list_returns_only_those_keys() throws Exception {
-        var output = ListVms.builder().id("sim-list-fields").type(ListVms.class.getName())
+        var output = ListVms.builder().id(IdUtils.create()).type(ListVms.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).fields(Property.ofValue(java.util.List.of("name_label", "power_state"))).build()
             .run(runContextFactory.of(Map.of()));
 
@@ -73,11 +74,11 @@ class XoSimTest {
     @Test
     void get_a_listed_vm() throws Exception {
         var rc = runContextFactory.of(Map.of());
-        var list = ListVms.builder().id("sim-get-list").type(ListVms.class.getName())
+        var list = ListVms.builder().id(IdUtils.create()).type(ListVms.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build().run(rc);
         var vmId = list.getItems().getFirst().get("id").toString();
 
-        var output = GetVm.builder().id("sim-get-vm").type(GetVm.class.getName())
+        var output = GetVm.builder().id(IdUtils.create()).type(GetVm.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).vmId(Property.ofValue(vmId)).build().run(rc);
 
         assertThat(output.getVm().get("id"), is(vmId));
@@ -86,7 +87,7 @@ class XoSimTest {
 
     @Test
     void create_snapshot_returns_the_task_id_from_the_body() throws Exception {
-        var output = CreateVmSnapshot.builder().id("sim-create-snapshot").type(CreateVmSnapshot.class.getName())
+        var output = CreateVmSnapshot.builder().id(IdUtils.create()).type(CreateVmSnapshot.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any"))
             .vmId(Property.ofValue("11111111-1111-4111-8111-111111111111")).nameLabel(Property.ofValue("from-kestra"))
             .waitForCompletion(Property.ofValue(false)).build().run(runContextFactory.of(Map.of()));
@@ -97,7 +98,7 @@ class XoSimTest {
 
     @Test
     void list_templates() throws Exception {
-        var output = ListTemplates.builder().id("sim-list-templates").type(ListTemplates.class.getName())
+        var output = ListTemplates.builder().id(IdUtils.create()).type(ListTemplates.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
             .run(runContextFactory.of(Map.of()));
 
@@ -107,7 +108,7 @@ class XoSimTest {
 
     @Test
     void list_snapshots() throws Exception {
-        var output = ListVmSnapshots.builder().id("sim-list-snapshots").type(ListVmSnapshots.class.getName())
+        var output = ListVmSnapshots.builder().id(IdUtils.create()).type(ListVmSnapshots.class.getName())
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
             .run(runContextFactory.of(Map.of()));
 

@@ -51,6 +51,17 @@ class SnapshotTasksTest extends AbstractXoStubTest {
     }
 
     @Test
+    void create_snapshot_accepts_a_plain_string_task_result() throws Exception {
+        stub.on("POST", "/vms/vm-1/actions/snapshot", Response.json(202, "{\"taskId\":\"t-snap\"}"))
+            .on("GET", "/tasks/t-snap", Response.json(200, taskJson("t-snap", "success", "\"snap-plain\"")));
+
+        var output = CreateVmSnapshot.builder().id(id()).type(CreateVmSnapshot.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .vmId(prop("vm-1")).build().run(runContext());
+
+        assertThat(output.getSnapshotId(), is("snap-plain"));
+    }
+
+    @Test
     void create_snapshot_surfaces_http_errors() {
         stub.on("POST", "/vms/vm-1/actions/snapshot", Response.json(403, "{\"error\":\"nope\"}"));
 

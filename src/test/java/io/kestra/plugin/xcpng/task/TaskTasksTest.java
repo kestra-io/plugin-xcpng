@@ -10,6 +10,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TaskTasksTest extends AbstractXoStubTest {
@@ -20,7 +21,27 @@ class TaskTasksTest extends AbstractXoStubTest {
         var output = WaitForTask.builder().id(id()).type(WaitForTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1")).build().run(runContext());
 
         assertThat(output.getStatus(), is("success"));
-        assertThat(output.getResult().get("id"), is("vm-1"));
+        assertThat(((java.util.Map<?, ?>) output.getResult()).get("id"), is("vm-1"));
+    }
+
+    @Test
+    void wait_for_task_accepts_a_plain_string_result() throws Exception {
+        stub.on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "success", "\"vm-plain\"")));
+
+        var output = WaitForTask.builder().id(id()).type(WaitForTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1")).build().run(runContext());
+
+        assertThat(output.getResult(), is("vm-plain"));
+    }
+
+    @Test
+    void wait_for_task_reports_a_non_json_body_as_an_unexpected_response() {
+        stub.on("GET", "/tasks/t1", Response.json(200, "<html>login</html>"));
+
+        var e = assertThrows(IllegalStateException.class, () -> WaitForTask.builder().id(id()).type(WaitForTask.class.getName())
+            .url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1")).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("Unexpected response"));
+        assertThat(e.getMessage(), not(containsString("cannot reach")));
     }
 
     @Test

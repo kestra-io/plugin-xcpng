@@ -19,7 +19,6 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
 import java.time.Duration;
-import java.util.Map;
 
 @SuperBuilder
 @ToString
@@ -90,7 +89,7 @@ public class WaitForTask extends AbstractXoTask implements RunnableTask<WaitForT
     @SuperBuilder
     @Getter
     public static class Output extends XoTaskOutput {
-        @Schema(title = "XO task result", description = "Result reported by Xen Orchestra for the finished task, for example the id of the created object.")
-        private final Map<String, Object> result;
+        @Schema(title = "XO task result", description = "Result reported by Xen Orchestra for the finished task: an object, or a plain value such as the id of the created object.")
+        private final Object result;
     }
 }
