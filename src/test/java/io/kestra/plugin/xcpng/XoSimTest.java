@@ -3,6 +3,7 @@ package io.kestra.plugin.xcpng;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.plugin.xcpng.snapshot.CreateVmSnapshot;
 import io.kestra.plugin.xcpng.snapshot.ListVmSnapshots;
 import io.kestra.plugin.xcpng.template.ListTemplates;
 import io.kestra.plugin.xcpng.vm.GetVm;
@@ -69,6 +70,17 @@ class XoSimTest {
 
         assertThat(output.getVm().get("id"), is(vmId));
         assertThat(output.getPowerState(), notNullValue());
+    }
+
+    @Test
+    void create_snapshot_returns_the_task_id_from_the_body() throws Exception {
+        var output = CreateVmSnapshot.builder().id("sim-create-snapshot").type(CreateVmSnapshot.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any"))
+            .vmId(Property.ofValue("11111111-1111-4111-8111-111111111111")).nameLabel(Property.ofValue("from-kestra"))
+            .waitForCompletion(Property.ofValue(false)).build().run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getTaskId(), notNullValue());
+        assertThat(output.getStatus(), is("pending"));
     }
 
     @Test

@@ -135,6 +135,27 @@ class VmTasksTest extends AbstractXoStubTest {
     }
 
     @Test
+    void clone_vm_reads_the_task_id_from_the_body() throws Exception {
+        stub.on("POST", "/vms/vm-1/actions/clone", Response.json(202, "{\"taskId\":\"t-clone\"}"));
+        taskSucceeds("t-clone", "{\"id\":\"vm-clone\"}");
+
+        var output = CloneVm.builder().id(id()).type(CloneVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .vmId(prop("vm-1")).build().run(runContext());
+
+        assertThat(output.getVmId(), is("vm-clone"));
+    }
+
+    @Test
+    void unreachable_url_fails_with_a_clean_message() {
+        var e = assertThrows(IllegalStateException.class, () -> DeleteVm.builder().id(id()).type(DeleteVm.class.getName())
+            .url(prop("http://127.0.0.1:1")).token(prop(TOKEN)).vmId(prop("vm-1")).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("cannot reach the server"));
+        assertThat(e.getMessage(), not(containsString("null")));
+        assertThat(e.getCause(), nullValue());
+    }
+
+    @Test
     void clone_vm_full_copy_targets_the_storage_repository() throws Exception {
         stub.on("POST", "/vms/vm-1/actions/clone", new Response(202, "", Map.of("Location", "/rest/v0/tasks/t-clone")));
         taskSucceeds("t-clone", "{\"id\":\"vm-clone\"}");
@@ -243,6 +264,14 @@ class VmTasksTest extends AbstractXoStubTest {
         assertThat(query, containsString("fields=id,name_label,power_state"));
         assertThat(query, containsString("filter=power_state:Running"));
         assertThat(query, containsString("limit=10"));
+    }
+
+    @Test
+    void list_vms_rejects_an_out_of_range_limit() {
+        var e = assertThrows(IllegalArgumentException.class, () -> ListVms.builder().id(id()).type(ListVms.class.getName())
+            .url(prop(stub.url())).token(prop(TOKEN)).limit(prop(0)).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("'limit' must be between 1 and"));
     }
 
     @Test

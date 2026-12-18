@@ -40,7 +40,7 @@ public final class XoErrors {
     public static IllegalStateException translate(String action, ApiException e) {
         var code = e.getCode();
         if (code == 0) {
-            return new IllegalStateException(connectionMessage(action, e), e);
+            return new IllegalStateException(connectionMessage(action, e));
         }
 
         var message = new StringBuilder("Xen Orchestra call '").append(action).append("' failed with HTTP ").append(code);
@@ -61,6 +61,14 @@ public final class XoErrors {
         };
     }
 
+    private static String rootCause(Throwable e) {
+        var root = e;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        return root.getMessage() == null ? root.getClass().getSimpleName() : root.getClass().getSimpleName() + ": " + root.getMessage();
+    }
+
     private static String connectionMessage(String action, ApiException e) {
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof SSLException) {
@@ -68,7 +76,7 @@ public final class XoErrors {
                     + "). For a self-signed or privately signed certificate, set 'insecure: true' (unsafe) or add the CA to the worker's trust store.";
             }
         }
-        return "Xen Orchestra call '" + action + "' failed: cannot reach the server (" + e.getMessage()
+        return "Xen Orchestra call '" + action + "' failed: cannot reach the server (" + rootCause(e)
             + "). Check the 'url', the network path and that XO is running.";
     }
 }

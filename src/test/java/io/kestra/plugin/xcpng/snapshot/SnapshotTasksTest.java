@@ -27,6 +27,39 @@ class SnapshotTasksTest extends AbstractXoStubTest {
         assertThat(stub.requests("POST", "/vms/vm-1/actions/snapshot").getFirst().body(), containsString("\"name_label\":\"before-change\""));
     }
 
+    private CreateVmSnapshot.Output snapshot(Response response) throws Exception {
+        stub.on("POST", "/vms/vm-1/actions/snapshot", response)
+            .on("GET", "/tasks/t-snap", Response.json(200, taskJson("t-snap", "success", "{\"id\":\"snap-1\"}")));
+
+        return CreateVmSnapshot.builder().id(id()).type(CreateVmSnapshot.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .vmId(prop("vm-1")).build().run(runContext());
+    }
+
+    @Test
+    void create_snapshot_reads_the_task_id_from_the_body_alone() throws Exception {
+        assertThat(snapshot(Response.json(202, "{\"taskId\":\"t-snap\"}")).getSnapshotId(), is("snap-1"));
+    }
+
+    @Test
+    void create_snapshot_reads_the_task_id_from_the_location_alone() throws Exception {
+        assertThat(snapshot(new Response(202, "", Map.of("Location", "/rest/v0/tasks/t-snap"))).getSnapshotId(), is("snap-1"));
+    }
+
+    @Test
+    void create_snapshot_prefers_the_body_when_both_are_present() throws Exception {
+        assertThat(snapshot(new Response(202, "{\"taskId\":\"t-snap\"}", Map.of("Location", "/rest/v0/tasks/other"))).getTaskId(), is("t-snap"));
+    }
+
+    @Test
+    void create_snapshot_surfaces_http_errors() {
+        stub.on("POST", "/vms/vm-1/actions/snapshot", Response.json(403, "{\"error\":\"nope\"}"));
+
+        var e = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> CreateVmSnapshot.builder().id(id())
+            .type(CreateVmSnapshot.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).vmId(prop("vm-1")).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 403"));
+    }
+
     @Test
     void list_snapshots_of_a_vm_filters_on_the_source_vm() throws Exception {
         stub.on("GET", "/vm-snapshots", Response.json(200, "[{\"id\":\"snap-1\",\"name_label\":\"s\",\"snapshot_time\":1700000000}]"));

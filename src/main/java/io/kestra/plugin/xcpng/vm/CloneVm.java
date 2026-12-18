@@ -7,8 +7,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoAsyncTask;
-import io.kestra.plugin.xcpng.XoErrors;
-import io.kestra.plugin.xcpng.XoLocations;
+import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoTaskOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -99,8 +98,8 @@ public class CloneVm extends AbstractXoAsyncTask implements RunnableTask<CloneVm
         }
 
         var client = connect(runContext);
-        var response = XoErrors.call("clone VM " + rVmId, () -> client.vms().cloneVmWithHttpInfo(rVmId, null, request));
-        var result = await(runContext, client, XoLocations.taskId(response.getHeaders()).orElse(null));
+        var taskId = XoActions.postForTaskId(client, "clone VM " + rVmId, "/vms/" + rVmId + "/actions/clone", request);
+        var result = await(runContext, client, taskId);
 
         return Output.builder().taskId(result.taskId()).status(result.status()).vmId(result.resultId()).build();
     }

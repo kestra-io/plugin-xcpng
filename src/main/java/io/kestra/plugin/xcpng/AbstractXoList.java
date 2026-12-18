@@ -8,8 +8,6 @@ import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -33,6 +31,8 @@ import java.util.Map;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractXoList extends AbstractXoTask implements RunnableTask<AbstractXoList.ListOutput> {
+    private static final int MAX_LIMIT = 100000;
+
     @Schema(
         title = "Fields to return",
         description = """
@@ -51,10 +51,8 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     @Schema(
         title = "Maximum number of results",
-        description = "Maximum number of objects to return. Leave empty for no limit."
+        description = "Maximum number of objects to return, between 1 and 100000. Leave empty for no limit."
     )
-    @Min(1)
-    @Max(100000)
     @PluginProperty(group = "processing")
     private Property<Integer> limit;
 
@@ -80,12 +78,15 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
     public ListOutput run(RunContext runContext) throws Exception {
         var rFields = runContext.render(fields).as(String.class).orElse(defaultFields());
         var rFilter = effectiveFilter(runContext, runContext.render(filter).as(String.class).orElse(null));
-        var rLimit = runContext.render(limit).as(Integer.class).map(Integer::doubleValue).orElse(null);
+        var rLimit = runContext.render(limit).as(Integer.class).orElse(null);
+        if (rLimit != null && (rLimit < 1 || rLimit > MAX_LIMIT)) {
+            throw new IllegalArgumentException("'limit' must be between 1 and " + MAX_LIMIT + " but was " + rLimit);
+        }
         var rFetchType = runContext.render(fetchType).as(FetchType.class).orElse(FetchType.FETCH);
 
         var client = connect(runContext);
         var items = XoItems.toItems(
-            XoErrors.call("list", () -> fetch(client, rFields, rFilter, rLimit)),
+            XoErrors.call("list", () -> fetch(client, rFields, rFilter, rLimit == null ? null : rLimit.doubleValue())),
             client.apiClient().getObjectMapper()
         );
         runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());

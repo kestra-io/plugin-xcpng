@@ -7,8 +7,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoAsyncTask;
-import io.kestra.plugin.xcpng.XoErrors;
-import io.kestra.plugin.xcpng.XoLocations;
+import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoTaskOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -67,8 +66,8 @@ public class CreateVmSnapshot extends AbstractXoAsyncTask implements RunnableTas
         var request = new SnapshotVmRequest().nameLabel(runContext.render(nameLabel).as(String.class).orElse(null));
 
         var client = connect(runContext);
-        var response = XoErrors.call("snapshot VM " + rVmId, () -> client.vms().snapshotVmWithHttpInfo(rVmId, null, request));
-        var result = await(runContext, client, XoLocations.taskId(response.getHeaders()).orElse(null));
+        var taskId = XoActions.postForTaskId(client, "snapshot VM " + rVmId, "/vms/" + rVmId + "/actions/snapshot", request);
+        var result = await(runContext, client, taskId);
 
         return Output.builder().taskId(result.taskId()).status(result.status()).snapshotId(result.resultId()).build();
     }
