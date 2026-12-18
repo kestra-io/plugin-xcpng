@@ -1,0 +1,129 @@
+package io.kestra.plugin.xcpng;
+
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.models.tasks.Output;
+import io.kestra.core.models.tasks.RunnableTask;
+import io.kestra.core.models.tasks.common.FetchType;
+import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.FileSerde;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import lombok.Builder;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
+import lombok.experimental.SuperBuilder;
+import tech.vates.xenorchestra.client.ApiException;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Base for the {@code List*} tasks: renders the shared query options and shapes the result according to {@code fetchType}.
+ */
+@SuperBuilder
+@ToString
+@EqualsAndHashCode
+@Getter
+@NoArgsConstructor
+public abstract class AbstractXoList extends AbstractXoTask implements RunnableTask<AbstractXoList.ListOutput> {
+    @Schema(
+        title = "Fields to return",
+        description = """
+            Comma-separated list of XO fields to return for each object, for example `id,name_label,power_state`. Always set it on large estates: without \
+            `fields` XO only lists resource URIs. Only fields known to the XO SDK model are returned."""
+    )
+    @PluginProperty(group = "processing")
+    private Property<String> fields;
+
+    @Schema(
+        title = "XO filter",
+        description = "XO live-filter expression applied by the server, for example `power_state:Running name_label:/^web/`."
+    )
+    @PluginProperty(group = "processing")
+    private Property<String> filter;
+
+    @Schema(
+        title = "Maximum number of results",
+        description = "Maximum number of objects to return. Leave empty for no limit."
+    )
+    @Min(1)
+    @Max(100000)
+    @PluginProperty(group = "processing")
+    private Property<Integer> limit;
+
+    @Schema(
+        title = "Fetch type",
+        description = """
+            `FETCH` (default) returns all objects in `items`, `FETCH_ONE` returns the first one in `item`, `STORE` writes all of them to an ION file in \
+            internal storage and returns its `uri` (use it for large estates), `NONE` only returns `size`."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "destination")
+    private Property<FetchType> fetchType = Property.ofValue(FetchType.FETCH);
+
+    protected abstract String defaultFields();
+
+    protected abstract Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException;
+
+    protected String effectiveFilter(RunContext runContext, String renderedFilter) throws Exception {
+        return renderedFilter;
+    }
+
+    @Override
+    public ListOutput run(RunContext runContext) throws Exception {
+        var rFields = runContext.render(fields).as(String.class).orElse(defaultFields());
+        var rFilter = effectiveFilter(runContext, runContext.render(filter).as(String.class).orElse(null));
+        var rLimit = runContext.render(limit).as(Integer.class).map(Integer::doubleValue).orElse(null);
+        var rFetchType = runContext.render(fetchType).as(FetchType.class).orElse(FetchType.FETCH);
+
+        var client = connect(runContext);
+        var items = XoItems.toItems(
+            XoErrors.call("list", () -> fetch(client, rFields, rFilter, rLimit)),
+            client.apiClient().getObjectMapper()
+        );
+        runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
+
+        var output = ListOutput.builder().size(items.size());
+        switch (rFetchType) {
+            case FETCH -> output.items(items);
+            case FETCH_ONE -> output.item(items.isEmpty() ? null : items.getFirst());
+            case STORE -> output.uri(store(runContext, items));
+            case NONE -> {
+            }
+        }
+        return output.build();
+    }
+
+    private static URI store(RunContext runContext, List<Map<String, Object>> items) throws IOException {
+        var file = runContext.workingDir().createTempFile(".ion").toFile();
+        try (var out = Files.newOutputStream(file.toPath())) {
+            for (var item : items) {
+                FileSerde.write(out, item);
+            }
+        }
+        return runContext.storage().putFile(file);
+    }
+
+    @Builder
+    @Getter
+    public static class ListOutput implements Output {
+        @Schema(title = "Objects", description = "Returned objects. Set when `fetchType` is `FETCH`.")
+        private final List<Map<String, Object>> items;
+
+        @Schema(title = "First object", description = "First returned object, or null when nothing matched. Set when `fetchType` is `FETCH_ONE`.")
+        private final Map<String, Object> item;
+
+        @Schema(title = "Number of objects", description = "Number of objects returned by Xen Orchestra.")
+        private final Integer size;
+
+        @Schema(title = "Stored file", description = "Internal storage URI of the ION file holding all objects. Set when `fetchType` is `STORE`.")
+        private final URI uri;
+    }
+}

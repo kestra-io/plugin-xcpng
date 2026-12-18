@@ -1,0 +1,88 @@
+package io.kestra.plugin.xcpng;
+
+import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContextFactory;
+import io.kestra.plugin.xcpng.snapshot.ListVmSnapshots;
+import io.kestra.plugin.xcpng.template.ListTemplates;
+import io.kestra.plugin.xcpng.vm.GetVm;
+import io.kestra.plugin.xcpng.vm.ListVms;
+import jakarta.inject.Inject;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.Map;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * Runs against the Vates xo-api-sim simulator started by {@code .github/setup-unit.sh} (port 3001).
+ * The simulator image is amd64 only: off CI, the suite is skipped when nothing listens on the port.
+ */
+@KestraTest
+class XoSimTest {
+    private static final String SIM_URL = "http://127.0.0.1:3001";
+
+    @Inject
+    private RunContextFactory runContextFactory;
+
+    @BeforeAll
+    static void simulatorIsUp() {
+        var reachable = false;
+        try (var socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", 3001), 500);
+            reachable = true;
+        } catch (Exception ignored) {
+            // handled below
+        }
+        // on CI a missing simulator must fail the build instead of silently skipping the suite
+        assumeTrue(reachable || "true".equals(System.getenv("CI")), "xo-api-sim is not running, start it with .github/setup-unit.sh");
+    }
+
+    @Test
+    void list_vms() throws Exception {
+        var output = ListVms.builder().id("sim-list-vms").type(ListVms.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
+            .run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getSize(), greaterThan(0));
+        assertThat(output.getItems().getFirst().get("id"), notNullValue());
+    }
+
+    @Test
+    void get_a_listed_vm() throws Exception {
+        var rc = runContextFactory.of(Map.of());
+        var list = ListVms.builder().id("sim-get-list").type(ListVms.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build().run(rc);
+        var vmId = list.getItems().getFirst().get("id").toString();
+
+        var output = GetVm.builder().id("sim-get-vm").type(GetVm.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).vmId(Property.ofValue(vmId)).build().run(rc);
+
+        assertThat(output.getVm().get("id"), is(vmId));
+    }
+
+    @Test
+    void list_templates() throws Exception {
+        var output = ListTemplates.builder().id("sim-list-templates").type(ListTemplates.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
+            .run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getSize(), greaterThan(0));
+    }
+
+    @Test
+    void list_snapshots() throws Exception {
+        var output = ListVmSnapshots.builder().id("sim-list-snapshots").type(ListVmSnapshots.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
+            .run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getSize(), notNullValue());
+    }
+}

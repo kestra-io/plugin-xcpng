@@ -37,16 +37,22 @@
 
 # Kestra XCP-ng Plugin
 
-## Why
-
-- What user problem does this solve? Teams need a concrete starting point for building and validating new Kestra plugins without recreating the same project scaffolding from scratch.
-- Why would a team adopt this plugin in a workflow? It gives plugin authors a ready-made reference repo they can adapt alongside their own build, test, and publishing workflow.
-- What operational/business outcome does it enable? It shortens plugin delivery time, reduces setup mistakes, and makes internal or partner plugin development more repeatable.
-
 ## What
 
-- Provides plugin components under `io.kestra.plugin.xcpng`.
-- Includes classes such as `Example`, `Trigger`.
+- Manages XCP-ng virtual machines through the Xen Orchestra REST API (`/rest/v0`), using the official generated Java SDK (`tech.vates:xenorchestra-generated-sdk`).
+- Tasks live under `io.kestra.plugin.xcpng.vm`, `snapshot`, `template` and `task`. Requires Kestra 2.0.0 or later (Java 25).
+
+## Why
+
+Teams moving from VMware to XCP-ng lose their VM provisioning workflows. This plugin lets a Kestra flow create, clone, snapshot, migrate and delete VMs and wait for the result, chained with approvals and calls to other systems.
+
+## Authentication
+
+Set `url` and either `token` or `username` with `password` on each task, ideally through plugin defaults and secrets. See `src/main/resources/doc/io.kestra.plugin.xcpng.md`.
+
+## Tests
+
+Unit tests run against a JDK `HttpServer` stub. A subset also runs against the Vates `xo-api-sim` simulator, started with `.github/setup-unit.sh` (`docker-compose-ci.yml`).
 
 ## Running Kestra locally with this plugin
 

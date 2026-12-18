@@ -1,0 +1,8 @@
+group: io.kestra.plugin.xcpng.snapshot
+name: "snapshot"
+title: "XCP-ng VM snapshot"
+description: "Tasks that create, list, delete and revert VM snapshots."
+body: "CreateVmSnapshot returns a snapshotId that RevertVmSnapshot and DeleteVmSnapshot accept."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
