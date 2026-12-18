@@ -13,15 +13,23 @@ Every task takes the same connection properties:
 
 Set exactly one authentication form: `token`, or `username` with `password`. Setting both, or neither, fails before any call is made.
 
-Store credentials as [secrets](https://kestra.io/docs/concepts/secret) and share them across tasks with [plugin defaults](https://kestra.io/docs/workflow-components/plugin-defaults):
+Store credentials as [secrets](https://kestra.io/docs/concepts/secret) and set the connection on each task. Kestra 2.0 removed `pluginDefaults`, so a flow-level `variables` entry avoids repeating the URL:
 
 ```yaml
-pluginDefaults:
-  - type: io.kestra.plugin.xcpng
-    values:
-      url: https://xo.example.org
-      token: "{{ secret('XO_TOKEN') }}"
+id: xcpng_example
+namespace: company.team
+
+variables:
+  xo_url: https://xo.example.org
+
+tasks:
+  - id: list
+    type: io.kestra.plugin.xcpng.vm.ListVms
+    url: "{{ vars.xo_url }}"
+    token: "{{ secret('XO_TOKEN') }}"
 ```
+
+In Enterprise Edition, a [Policy](https://kestra.io/docs/enterprise/governance/policies) can inject these values into every task. See the [plugin defaults removal](https://kestra.io/docs/migration-guide/v2.0.0/plugin-defaults-removed) migration page.
 
 A non-admin token is limited by its XO ACLs and RBAC privileges. A `403` error means the user lacks the permission listed in the task description.
 

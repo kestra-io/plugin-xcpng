@@ -48,7 +48,7 @@ Teams moving from VMware to XCP-ng lose their VM provisioning workflows. This pl
 
 ## Authentication
 
-Set `url` and either `token` or `username` with `password` on each task, ideally through plugin defaults and secrets. See `src/main/resources/doc/io.kestra.plugin.xcpng.md`.
+Set `url` and either `token` or `username` with `password` on each task, with the token stored as a secret. See `src/main/resources/doc/io.kestra.plugin.xcpng.md`.
 
 ## Tests
 
