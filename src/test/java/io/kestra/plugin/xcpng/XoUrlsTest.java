@@ -40,5 +40,8 @@ class XoUrlsTest {
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://xo.example.org/#frag"));
         var e = assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://admin:secret@xo.example.org"));
         assertThat(e.getMessage(), not(containsString("secret")));
+        for (var leaky : new String[]{"admin:secret@xo.example.org", "ftp://admin:secret@xo.example.org", "https://admin:secret@bad host"}) {
+            assertThat(assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri(leaky)).getMessage(), not(containsString("secret")));
+        }
     }
 }

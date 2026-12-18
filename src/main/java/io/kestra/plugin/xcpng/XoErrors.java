@@ -5,9 +5,6 @@ import tech.vates.xenorchestra.client.ApiException;
 
 import javax.net.ssl.SSLException;
 
-/**
- * Translates SDK exceptions into messages that say what failed and what to do about it.
- */
 public final class XoErrors {
     private XoErrors() {
     }

@@ -5,6 +5,7 @@ import io.kestra.plugin.xcpng.XoStubServer.Response;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.Map;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -21,7 +22,7 @@ class TaskTasksTest extends AbstractXoStubTest {
         var output = WaitForTask.builder().id(id()).type(WaitForTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1")).build().run(runContext());
 
         assertThat(output.getStatus(), is("success"));
-        assertThat(((java.util.Map<?, ?>) output.getResult()).get("id"), is("vm-1"));
+        assertThat(((Map<?, ?>) output.getResult()).get("id"), is("vm-1"));
     }
 
     @Test

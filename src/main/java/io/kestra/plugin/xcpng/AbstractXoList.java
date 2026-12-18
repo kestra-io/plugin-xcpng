@@ -24,9 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/**
- * Base for the {@code List*} tasks: renders the shared query options and shapes the result according to {@code fetchType}.
- */
 @SuperBuilder
 @ToString
 @EqualsAndHashCode

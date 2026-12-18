@@ -18,9 +18,6 @@ import tech.vates.xenorchestra.client.ApiException;
 import tech.vates.xenorchestra.client.api.VmsApi;
 import tech.vates.xenorchestra.client.model.CreateActionReturnTypeVoid;
 
-/**
- * Base for the VM power and lifecycle actions, which all post to {@code /vms/{id}/actions/<action>} and return a task id.
- */
 @SuperBuilder
 @ToString
 @EqualsAndHashCode
@@ -37,9 +34,6 @@ public abstract class AbstractVmAction extends AbstractXoAsyncTask implements Ru
         CreateActionReturnTypeVoid call(VmsApi api, String vmId) throws ApiException;
     }
 
-    /**
-     * Renders the task-specific properties and returns the SDK call to make.
-     */
     protected abstract VmCall prepare(RunContext runContext) throws Exception;
 
     @Override

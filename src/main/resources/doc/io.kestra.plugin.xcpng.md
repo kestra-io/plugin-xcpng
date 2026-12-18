@@ -42,7 +42,7 @@ Starting, stopping, cloning, snapshotting or migrating a VM returns an XO task. 
 - `waitForCompletion` (default `true`): wait until the XO task succeeds, and fail if it fails with the XO error message.
 - `waitTimeout` (default `PT30M`): maximum wait. When it expires the Kestra task fails but the XO task keeps running; its `taskId` is logged. This is separate from the generic `timeout` property of Kestra tasks, which kills the Kestra task and aborts the XO task.
 
-Their outputs always include `taskId` and `status` (`pending`, `success`, `failure` or `interrupted`). With `waitForCompletion: false` the task returns immediately with status `pending`, and `task.WaitForTask` can pick the XO task up later. Killing a waiting Kestra task asks XO to abort the XO task.
+Their outputs always include `taskId` and `status` (`success`, or `pending` with `waitForCompletion: false`). A failed or interrupted XO task fails the Kestra task. With `waitForCompletion: false` the task returns immediately and `task.WaitForTask` can pick the XO task up later. Killing a waiting Kestra task asks XO to abort the XO task.
 
 ## Tasks
 

@@ -11,10 +11,6 @@ final class XoUrls {
     private XoUrls() {
     }
 
-    /**
-     * Returns the REST base URI whatever the user typed: with or without a trailing slash, with or
-     * without the {@code /rest/v0} suffix.
-     */
     static String restBaseUri(String url) {
         if (StringUtils.isBlank(url)) {
             throw new IllegalArgumentException("'url' is required, e.g. https://xo.example.org");
@@ -29,18 +25,22 @@ final class XoUrls {
         try {
             uri = new URI(cleaned);
         } catch (URISyntaxException e) {
-            throw new IllegalArgumentException("'url' is not a valid URL: " + url, e);
+            throw new IllegalArgumentException("'url' is not a valid URL: " + redact(url));
         }
         if (uri.getHost() == null || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
-            throw new IllegalArgumentException("'url' must be an absolute http(s) URL, e.g. https://xo.example.org, but was: " + url);
+            throw new IllegalArgumentException("'url' must be an absolute http(s) URL, e.g. https://xo.example.org, but was: " + redact(url));
         }
 
         if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
             throw new IllegalArgumentException(
-                "'url' must not contain a query string, a fragment or credentials (user:password@): pass the token or username and password in their own properties. Got: " + url.replaceAll("//[^/@]*@", "//***@")
+                "'url' must not contain a query string, a fragment or credentials (user:password@): pass the token or username and password in their own properties. Got: " + redact(url)
             );
         }
 
         return cleaned + REST_PATH;
+    }
+
+    private static String redact(String url) {
+        return url.trim().replaceFirst("^([a-zA-Z][a-zA-Z0-9+.-]*://)?[^/@\\s]*@", "$1***@");
     }
 }
