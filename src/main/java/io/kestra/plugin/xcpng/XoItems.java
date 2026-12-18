@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * The SDK returns collections as {@code anyOf} wrappers (a list of hrefs, a list of objects, or a raw
@@ -41,7 +42,10 @@ public final class XoItems {
                 item.put("href", href);
                 items.add(item);
             } else {
-                items.add(mapper.convertValue(element, MAP));
+                // some model properties are always serialised, even when absent from the response (e.g. href=null)
+                var item = mapper.convertValue(element, MAP);
+                item.values().removeIf(Objects::isNull);
+                items.add(item);
             }
         }
         return items;

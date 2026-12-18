@@ -294,6 +294,7 @@ class VmTasksTest extends AbstractXoStubTest {
 
         assertThat(stub.requests("GET", "/vms").getFirst().query(), containsString("fields=name_label%2Cpower_state&"));
         assertThat(output.getItems().getFirst().get("name_label"), is("a"));
+        assertThat(output.getItems().getFirst().containsKey("href"), is(false));
     }
 
     @Test
