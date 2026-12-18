@@ -8,6 +8,7 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoAsyncTask;
 import io.kestra.plugin.xcpng.XoActions;
+import io.kestra.plugin.xcpng.XoStrictConversion;
 import io.kestra.plugin.xcpng.XoTaskOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -167,21 +168,21 @@ public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<Create
 
         var client = connect(runContext);
         var mapper = client.apiClient().getObjectMapper();
-        try {
-            var rVdis = runContext.render(vdis).asList(Map.class);
-            if (!rVdis.isEmpty()) {
-                body.vdis(rVdis.stream().map(vdi -> mapper.convertValue(vdi, UnbrandCreateVmBodyVdisInner.class)).toList());
-            }
-            var rVifs = runContext.render(vifs).asList(Map.class);
-            if (!rVifs.isEmpty()) {
-                body.vifs(rVifs.stream().map(vif -> mapper.convertValue(vif, UnbrandCreateVmBodyVifsInner.class)).toList());
-            }
-            var rInstall = runContext.render(install).asMap(String.class, Object.class);
-            if (!rInstall.isEmpty()) {
-                body.install(mapper.convertValue(rInstall, UnbrandCreateVmBodyInstall.class));
-            }
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid 'vdis', 'vifs' or 'install' value: " + e.getMessage(), e);
+        var rVdis = runContext.render(vdis).asList(Map.class);
+        if (!rVdis.isEmpty()) {
+            body.vdis(rVdis.stream()
+                .map(vdi -> XoStrictConversion.convertAnyOf(mapper, vdi, UnbrandCreateVmBodyVdisInner.class, UnbrandCreateVmBodyVdisInner.schemas.values(), "vdis", "field names of the XO create_vm `vdis` entries (snake_case)"))
+                .toList());
+        }
+        var rVifs = runContext.render(vifs).asList(Map.class);
+        if (!rVifs.isEmpty()) {
+            body.vifs(rVifs.stream()
+                .map(vif -> XoStrictConversion.convertAnyOf(mapper, vif, UnbrandCreateVmBodyVifsInner.class, UnbrandCreateVmBodyVifsInner.schemas.values(), "vifs", "field names of the XO create_vm `vifs` entries (snake_case)"))
+                .toList());
+        }
+        var rInstall = runContext.render(install).asMap(String.class, Object.class);
+        if (!rInstall.isEmpty()) {
+            body.install(XoStrictConversion.convertAnyOf(mapper, rInstall, UnbrandCreateVmBodyInstall.class, UnbrandCreateVmBodyInstall.schemas.values(), "install", "field names of the XO create_vm `install` object"));
         }
 
         var taskId = XoActions.postForTaskId(client, "create VM in pool " + rPoolId, "/pools/" + ApiClient.urlEncode(rPoolId) + "/actions/create_vm", body);

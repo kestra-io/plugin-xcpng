@@ -8,8 +8,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * The SDK types some actions as {@code void}, so the XO task id is only available in the
- * {@code Location: /rest/v0/tasks/<id>} header of the 202 response.
+ * Fallback when the 202 body carries no taskId.
  */
 public final class XoLocations {
     private static final Pattern TASK_LOCATION = Pattern.compile("/tasks/([^/?#]+)/?(?:[?#].*)?$");

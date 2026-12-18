@@ -48,7 +48,7 @@ Their outputs always include `taskId` and `status` (`success`, or `pending` with
 
 ### `vm`
 
-- `ListVms`: lists VMs with `fields`, `filter` (XO live-filter syntax), `limit` and `fetchType` (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`). Use `fetchType: STORE` on large estates.
+- `ListVms`: lists VMs with `fields`, `filter` (XO live-filter syntax), `limit` (1000 by default, raise it to get more) and `fetchType` (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`). Use `fetchType: STORE` on large estates.
 - `GetVm`: returns the main attributes of a VM. `waitForIp` polls until the guest tools report an address, which is exposed in `addresses`.
 - `CreateVm`: creates a VM from a `template` in a `poolId`. Returns `vmId`. Disks (`vdis`), network interfaces (`vifs`) and `install` use the field names of the XO `create_vm` API.
 - `CloneVm`: fast clone by default, or a full copy to `srId`. Returns `vmId`.

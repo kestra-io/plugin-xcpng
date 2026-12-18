@@ -65,12 +65,62 @@ class TaskTasksTest extends AbstractXoStubTest {
         assertThat(e.getMessage(), containsString("Timed out"));
     }
 
-    @Test
-    void abort_task() throws Exception {
-        stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"));
+    private AbortTask.AbortTaskBuilder<?, ?> abort() {
+        return AbortTask.builder().id(id()).type(AbortTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1"));
+    }
 
-        AbortTask.builder().id(id()).type(AbortTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1")).build().run(runContext());
+    @Test
+    void abort_task_succeeds_when_the_xo_task_ends_interrupted() throws Exception {
+        stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "interrupted", "{}")));
+
+        var output = abort().build().run(runContext());
 
         assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(1));
+        assertThat(output.getTaskId(), is("t1"));
+        assertThat(output.getStatus(), is("interrupted"));
+    }
+
+    @Test
+    void abort_task_fails_when_xo_ignored_the_abort_and_the_task_succeeded() {
+        stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "success", "\"vm-copy\"")));
+
+        var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("'t1'"));
+        assertThat(e.getMessage(), containsString("ended as 'success'"));
+        assertThat(e.getMessage(), containsString("did not honor the abort"));
+    }
+
+    @Test
+    void abort_task_fails_when_the_xo_task_ended_in_failure() {
+        stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "failure", "{\"message\":\"boom\"}")));
+
+        var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("ended as 'failure'"));
+    }
+
+    @Test
+    void abort_task_fails_when_the_xo_task_is_still_running_at_the_timeout() {
+        stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "pending", "{}")));
+
+        var e = assertThrows(IllegalStateException.class, () -> abort().waitTimeout(prop(Duration.ofSeconds(1))).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("still running"));
+        assertThat(e.getMessage(), containsString("'t1'"));
+    }
+
+    @Test
+    void abort_task_reports_a_task_that_already_ended() {
+        stub.on("POST", "/tasks/t1/actions/abort", Response.json(404, "{\"error\":\"no such task\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("already ended"));
+        assertThat(e.getMessage(), containsString("'t1'"));
     }
 }

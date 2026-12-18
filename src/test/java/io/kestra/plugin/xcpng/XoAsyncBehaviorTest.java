@@ -16,6 +16,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -148,5 +149,77 @@ class XoAsyncBehaviorTest extends AbstractXoStubTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void a_kill_before_the_task_id_is_known_aborts_the_xo_task() {
+        stub.on("POST", "/vms/vm-1/actions/start", Response.accepted("t1"))
+            .on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"));
+
+        var task = start().build();
+        task.kill();
+        task.kill();
+
+        var e = assertThrows(IllegalStateException.class, () -> task.run(runContext()));
+        assertThat(e.getMessage(), containsString("Killed"));
+        assertThat(e.getMessage(), containsString("t1"));
+        assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(1));
+        assertThat(stub.requests("GET", "/tasks/t1"), hasSize(0));
+    }
+
+    @Test
+    void a_kill_before_the_task_id_is_known_aborts_even_without_waiting() {
+        stub.on("POST", "/vms/vm-1/actions/start", Response.accepted("t1"))
+            .on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"));
+
+        var task = start().waitForCompletion(prop(false)).build();
+        task.kill();
+
+        assertThrows(IllegalStateException.class, () -> task.run(runContext()));
+        assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(1));
+    }
+
+    @Test
+    void xapi_error_codes_get_an_explanation_and_keep_the_original_text() {
+        stub.on("POST", "/vms/vm-1/actions/start", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "failure", "{\"message\":\"VM_BAD_POWER_STATE(OpaqueRef:abc, halted, running)\"}")));
+
+        var e = assertThrows(IllegalStateException.class, () -> start().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("VM_BAD_POWER_STATE(OpaqueRef:abc, halted, running)"));
+        assertThat(e.getMessage(), containsString("the VM is running but this operation needs it halted"));
+    }
+
+    @Test
+    void a_missing_guest_tools_feature_gets_a_hint() {
+        stub.on("POST", "/vms/vm-1/actions/start", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "failure", "{\"message\":\"VM_LACKS_FEATURE(OpaqueRef:abc)\"}")));
+
+        var e = assertThrows(IllegalStateException.class, () -> start().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("VM_LACKS_FEATURE(OpaqueRef:abc)"));
+        assertThat(e.getMessage(), containsString("guest tools"));
+        assertThat(e.getMessage(), containsString("force: true"));
+    }
+
+    @Test
+    void http_errors_keep_xo_json_bodies_on_one_line_and_get_the_hint_too() {
+        stub.on("POST", "/vms/vm-1/actions/start", Response.json(500, "{\n  \"message\": \"VM_BAD_POWER_STATE(OpaqueRef:abc, halted, running)\",\n  \"data\": {\n    \"a\": 1\n  }\n}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> start().build().run(runContext()));
+
+        assertThat(e.getMessage(), not(containsString("\n")));
+        assertThat(e.getMessage(), containsString("\"a\":1"));
+        assertThat(e.getMessage(), containsString("needs it halted"));
+    }
+
+    @Test
+    void non_json_http_bodies_are_collapsed_to_one_line() {
+        stub.on("POST", "/vms/vm-1/actions/start", Response.json(500, "line one\n   line two\n"));
+
+        var e = assertThrows(IllegalStateException.class, () -> start().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("line one line two"));
+        assertThat(e.getMessage(), not(containsString("\n")));
     }
 }

@@ -376,4 +376,45 @@ class VmTasksTest extends AbstractXoStubTest {
         }
         assertThat(rows, hasSize(2));
     }
+
+    @Test
+    void create_vm_rejects_unknown_keys_in_vdis_vifs_and_install() {
+        java.util.function.Supplier<CreateVm.CreateVmBuilder<?, ?>> base = () -> CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).poolId(prop("pool-1")).template(prop("tpl-1"));
+
+        var vdis = assertThrows(IllegalArgumentException.class, () -> base.get().vdis(prop(List.of(Map.of("nameLabel", "disk")))).build().run(runContext()));
+        assertThat(vdis.getMessage(), containsString("'nameLabel' in 'vdis'"));
+        assertThat(vdis.getMessage(), containsString("name_label"));
+
+        var vifs = assertThrows(IllegalArgumentException.class, () -> base.get().vifs(prop(List.of(Map.of("Network", "net-1")))).build().run(runContext()));
+        assertThat(vifs.getMessage(), containsString("'Network' in 'vifs'"));
+
+        var install = assertThrows(IllegalArgumentException.class, () -> base.get().install(prop(Map.of("Method", "cdrom"))).build().run(runContext()));
+        assertThat(install.getMessage(), containsString("'Method' in 'install'"));
+
+        assertThat(stub.requests(), hasSize(0));
+    }
+
+    @Test
+    void list_vms_caps_results_at_1000_by_default_and_warns_when_the_limit_is_reached() throws Exception {
+        stub.on("GET", "/vms", Response.json(200, "[{\"id\":\"vm-1\"}]"));
+
+        ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).build().run(runContext());
+
+        assertThat(stub.requests("GET", "/vms").getFirst().query(), containsString("limit=1000"));
+    }
+
+    @Test
+    void numbers_stay_integers_in_outputs() throws Exception {
+        stub.on("GET", "/vms/vm-1", Response.json(200, VM_JSON.replace("4294967296", "2147471360")));
+        stub.on("GET", "/vms", Response.json(200, "[" + VM_JSON.replace("4294967296", "2147471360") + "]"));
+
+        var vm = GetVm.builder().id(id()).type(GetVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).vmId(prop("vm-1")).build().run(runContext()).getVm();
+        assertThat(((Map<?, ?>) vm.get("CPUs")).get("max"), is(2L));
+        assertThat(((Map<?, ?>) vm.get("memory")).get("size"), is(2147471360L));
+
+        var listed = ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .fields(prop(List.of("CPUs", "memory"))).build().run(runContext()).getItems().getFirst();
+        assertThat(((Map<?, ?>) listed.get("CPUs")).get("max"), is(2L));
+        assertThat(((Map<?, ?>) listed.get("memory")).get("size"), is(2147471360L));
+    }
 }

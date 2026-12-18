@@ -40,7 +40,8 @@ final class XoUrls {
         return cleaned + REST_PATH;
     }
 
+    // greedy up to the last '@': a password may itself contain spaces, '@' or '/'
     private static String redact(String url) {
-        return url.trim().replaceFirst("^([a-zA-Z][a-zA-Z0-9+.-]*://)?[^/@\\s]*@", "$1***@");
+        return url.trim().replaceFirst("(?s)^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@", "$1***@");
     }
 }

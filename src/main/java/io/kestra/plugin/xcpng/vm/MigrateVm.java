@@ -26,7 +26,7 @@ import java.util.Map;
 @Schema(
     title = "Migrate a VM",
     description = """
-        Live-migrates a VM to another host. Within a pool, only `hostId` is needed. Setting `srId`, `srIdByVdiId` or `networkIdByVifId` also moves the disks \
+        Live-migrates a VM to another host. The VM must be running with its guest tools up, otherwise XO answers `VM_LACKS_FEATURE`. Within a pool, only `hostId` is needed. Setting `srId`, `srIdByVdiId` or `networkIdByVifId` also moves the disks \
         and network interfaces, which allows a migration across pools.
 
         Required XO permission: operate on the VM and on the target host."""

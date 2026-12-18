@@ -10,6 +10,7 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoTask;
 import io.kestra.plugin.xcpng.XoErrors;
+import io.kestra.plugin.xcpng.XoItems;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -96,6 +97,7 @@ public class GetVm extends AbstractXoTask implements RunnableTask<GetVm.Output> 
         while (true) {
             var model = XoErrors.call("get VM " + rVmId, () -> client.vms().getVm(rVmId));
             vm = mapper.convertValue(model, MAP);
+            vm.replaceAll((key, value) -> XoItems.integral(value));
             addresses = vm.get("addresses") instanceof Map<?, ?> found ? mapper.convertValue(found, MAP) : Map.of();
 
             if (rWaitForIp == null || !addresses.isEmpty()) {

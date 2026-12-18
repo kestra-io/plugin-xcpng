@@ -1,7 +1,5 @@
 package io.kestra.plugin.xcpng.vm;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -11,6 +9,7 @@ import io.kestra.core.models.tasks.VoidOutput;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoTask;
 import io.kestra.plugin.xcpng.XoErrors;
+import io.kestra.plugin.xcpng.XoStrictConversion;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -108,20 +107,9 @@ public class UpdateVm extends AbstractXoTask implements RunnableTask<VoidOutput>
         var client = connect(runContext);
         var mapper = client.apiClient().getObjectMapper();
 
-        UpdateVmRequestBody body;
-        try {
-            body = rProperties.isEmpty()
-                ? new UpdateVmRequestBody()
-                : mapper.copy().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).convertValue(rProperties, UpdateVmRequestBody.class);
-        } catch (IllegalArgumentException e) {
-            if (e.getCause() instanceof UnrecognizedPropertyException unknown) {
-                throw new IllegalArgumentException(
-                    "Unknown key '" + unknown.getPropertyName() + "' in 'properties'. Use the camelCase field names of the XO PATCH /vms/{id} body, one of: "
-                        + unknown.getKnownPropertyIds().stream().map(Object::toString).sorted().collect(Collectors.joining(", ")), e
-                );
-            }
-            throw new IllegalArgumentException("Invalid 'properties' value: " + e.getMessage(), e);
-        }
+        var body = rProperties.isEmpty()
+            ? new UpdateVmRequestBody()
+            : XoStrictConversion.convert(mapper, rProperties, UpdateVmRequestBody.class, "properties", "camelCase field names of the XO PATCH /vms/{id} body");
         runContext.render(nameLabel).as(String.class).ifPresent(body::setNameLabel);
         runContext.render(nameDescription).as(String.class).ifPresent(body::setNameDescription);
         runContext.render(notes).as(String.class).ifPresent(body::setNotes);

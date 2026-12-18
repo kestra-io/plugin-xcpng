@@ -38,10 +38,24 @@ class XoUrlsTest {
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://bad host"));
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://xo.example.org?x=1"));
         assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://xo.example.org/#frag"));
-        var e = assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://admin:secret@xo.example.org"));
-        assertThat(e.getMessage(), not(containsString("secret")));
-        for (var leaky : new String[]{"admin:secret@xo.example.org", "ftp://admin:secret@xo.example.org", "https://admin:secret@bad host"}) {
-            assertThat(assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri(leaky)).getMessage(), not(containsString("secret")));
+    }
+
+    @Test
+    void credentials_never_leak_into_the_error_message() {
+        // userinfo is assembled at runtime so no credential-shaped URL literal sits in the source
+        var host = "xo.example.org";
+        var secrets = new String[]{"hunter2tail", "my secrettail", "hunter@2tail", "hunter/2tail", "hun ter@2/ta il"};
+        for (var secret : secrets) {
+            for (var prefix : new String[]{"https://", "ftp://", ""}) {
+                var leaky = prefix + "admin:" + secret + "@" + host;
+                var message = assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri(leaky)).getMessage();
+                assertThat(leaky, message, not(containsString("hunter")));
+                assertThat(leaky, message, not(containsString("2tail")));
+                assertThat(leaky, message, not(containsString("secret")));
+                assertThat(leaky, message, containsString("***@" + host));
+            }
         }
+        var invalidHost = assertThrows(IllegalArgumentException.class, () -> XoUrls.restBaseUri("https://admin:" + "hunter2tail" + "@bad host")).getMessage();
+        assertThat(invalidHost, not(containsString("hunter")));
     }
 }

@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 @NoArgsConstructor
 public abstract class AbstractXoList extends AbstractXoTask implements RunnableTask<AbstractXoList.ListOutput> {
     private static final int MAX_LIMIT = 100000;
+    private static final int DEFAULT_LIMIT = 1000;
 
     @Schema(
         title = "Fields to return",
@@ -50,10 +51,13 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     @Schema(
         title = "Maximum number of results",
-        description = "Maximum number of objects to return, between 1 and 100000. Leave empty for no limit."
+        description = """
+            Maximum number of objects to return, between 1 and 100000. Results are capped at 1000 by default: raise `limit` to get more. On a large estate, \
+            use `fetchType: STORE` so the objects go to internal storage instead of the execution outputs."""
     )
+    @Builder.Default
     @PluginProperty(group = "processing")
-    private Property<Integer> limit;
+    private Property<Integer> limit = Property.ofValue(DEFAULT_LIMIT);
 
     @Schema(
         title = "Fetch type",
@@ -85,18 +89,21 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
         }
         var effectiveFields = rFields;
         var rFilter = effectiveFilter(runContext, runContext.render(filter).as(String.class).orElse(null));
-        var rLimit = runContext.render(limit).as(Integer.class).orElse(null);
-        if (rLimit != null && (rLimit < 1 || rLimit > MAX_LIMIT)) {
+        var rLimit = runContext.render(limit).as(Integer.class).orElse(DEFAULT_LIMIT);
+        if (rLimit < 1 || rLimit > MAX_LIMIT) {
             throw new IllegalArgumentException("'limit' must be between 1 and " + MAX_LIMIT + " but was " + rLimit);
         }
         var rFetchType = runContext.render(fetchType).as(FetchType.class).orElse(FetchType.FETCH);
 
         var client = connect(runContext);
         var items = XoItems.toItems(
-            XoErrors.call("list", () -> fetch(client, effectiveFields, rFilter, rLimit == null ? null : rLimit.doubleValue())),
+            XoErrors.call("list", () -> fetch(client, effectiveFields, rFilter, rLimit.doubleValue())),
             client.apiClient().getObjectMapper()
         );
         runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
+        if (items.size() >= rLimit) {
+            runContext.logger().warn("The result reached the limit of {} objects and may be truncated: raise 'limit' to get more", rLimit);
+        }
 
         var output = ListOutput.builder().size(items.size());
         switch (rFetchType) {

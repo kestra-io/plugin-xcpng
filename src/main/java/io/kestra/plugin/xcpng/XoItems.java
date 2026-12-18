@@ -19,7 +19,26 @@ public final class XoItems {
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
     };
 
+    private static final double MAX_EXACT = 9.0e15;
+
     private XoItems() {
+    }
+
+    /**
+     * The SDK models declare numbers as {@code Double}, so {@code 2} comes back as {@code 2.0}: turn whole numbers
+     * back into longs, at any depth.
+     */
+    public static Object integral(Object value) {
+        return switch (value) {
+            case Double d when Double.isFinite(d) && d == Math.rint(d) && Math.abs(d) < MAX_EXACT -> (Object) d.longValue();
+            case Map<?, ?> map -> {
+                var copy = new LinkedHashMap<Object, Object>();
+                map.forEach((key, entry) -> copy.put(key, integral(entry)));
+                yield copy;
+            }
+            case List<?> list -> list.stream().map(XoItems::integral).toList();
+            case null, default -> value;
+        };
     }
 
     public static List<Map<String, Object>> toItems(Object actualInstance, ObjectMapper sdkMapper) {
@@ -45,6 +64,7 @@ public final class XoItems {
                 // some model properties are always serialised, even when absent from the response (e.g. href=null)
                 var item = mapper.convertValue(element, MAP);
                 item.values().removeIf(Objects::isNull);
+                item.replaceAll((key, value) -> integral(value));
                 items.add(item);
             }
         }

@@ -30,7 +30,7 @@ import tech.vates.xenorchestra.client.model.CloneVmRequestAnyOf1;
 @Schema(
     title = "Clone a VM",
     description = """
-        Clones a VM. Without `srId` the clone is a fast copy-on-write clone (`fast: true` by default). With `srId` it is a full copy of the disks to that storage repository, optionally compressed.
+        Clones a VM, which must be halted: XO answers `VM_BAD_POWER_STATE` on a running one. Without `srId` the clone is a fast copy-on-write clone (`fast: true` by default). With `srId` it is a full copy of the disks to that storage repository, optionally compressed.
 
         Required XO permission: read the source VM and create VMs on the target storage repository."""
 )

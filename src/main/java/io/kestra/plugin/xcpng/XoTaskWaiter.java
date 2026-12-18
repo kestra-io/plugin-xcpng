@@ -33,14 +33,39 @@ public final class XoTaskWaiter {
         this.pause = pause;
     }
 
+    /**
+     * Raised when the overall wait expires while the XO task is still running.
+     */
+    public static final class TimeoutException extends IllegalStateException {
+        TimeoutException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Waits for a successful end: a failed or interrupted XO task throws.
+     */
     public XoTaskResult await(String taskId, Duration timeout) throws InterruptedException {
+        var result = awaitEnd(taskId, timeout);
+        if (!"success".equals(result.status())) {
+            throw new IllegalStateException(
+                "Xen Orchestra task '" + taskId + "' ended with status '" + result.status() + "': " + XoErrors.withXapiHint(errorMessage(result.result()))
+            );
+        }
+        return result;
+    }
+
+    /**
+     * Waits for any terminal status (success, failure or interrupted) and returns it.
+     */
+    public XoTaskResult awaitEnd(String taskId, Duration timeout) throws InterruptedException {
         var deadline = System.nanoTime() + timeout.toNanos();
         var connectionFailures = 0;
 
         while (true) {
             var remaining = Duration.ofNanos(deadline - System.nanoTime());
             if (remaining.isZero() || remaining.isNegative()) {
-                throw new IllegalStateException(
+                throw new TimeoutException(
                     "Timed out after " + timeout + " waiting for Xen Orchestra task '" + taskId
                         + "'. The task is still running on XO: use io.kestra.plugin.xcpng.task.WaitForTask with this taskId to keep waiting, or task.AbortTask to cancel it."
                 );
@@ -68,18 +93,11 @@ public final class XoTaskWaiter {
             var status = json.path("status").asText(XoTaskResult.PENDING);
             var result = json.hasNonNull("result") ? client.apiClient().getObjectMapper().convertValue(json.get("result"), Object.class) : null;
 
-            switch (status) {
-                case "success" -> {
-                    return new XoTaskResult(taskId, status, result);
-                }
-                case "failure", "interrupted" -> throw new IllegalStateException(
-                    "Xen Orchestra task '" + taskId + "' ended with status '" + status + "': " + errorMessage(result)
-                );
-                default -> {
-                    logger.debug("XO task {} is still {}", taskId, status);
-                    Thread.sleep(Math.min(pause.toMillis(), Math.max(remaining.toMillis(), 0)));
-                }
+            if (status.equals("success") || status.equals("failure") || status.equals("interrupted")) {
+                return new XoTaskResult(taskId, status, result);
             }
+            logger.debug("XO task {} is still {}", taskId, status);
+            Thread.sleep(Math.min(pause.toMillis(), Math.max(remaining.toMillis(), 0)));
         }
     }
 

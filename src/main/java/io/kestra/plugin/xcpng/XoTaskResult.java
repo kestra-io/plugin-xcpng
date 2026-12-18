@@ -13,9 +13,6 @@ public record XoTaskResult(String taskId, String status, Object result) {
         return new XoTaskResult(taskId, PENDING, null);
     }
 
-    /**
-     * Id of the object a task created (VM, snapshot, clone): the result itself when it is a plain value, or its {@code id} entry.
-     */
     public String resultId() {
         return switch (result) {
             case String id -> id;

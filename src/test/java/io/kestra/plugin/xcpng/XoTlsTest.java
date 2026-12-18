@@ -43,7 +43,7 @@ class XoTlsTest {
         var server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(context));
         server.createContext("/", exchange -> {
-            var body = "{}".getBytes();
+            var body = "{\"id\":\"t1\",\"status\":\"interrupted\"}".getBytes();
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(202, body.length);
             exchange.getResponseBody().write(body);

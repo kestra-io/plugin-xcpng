@@ -1,11 +1,18 @@
 package io.kestra.plugin.xcpng;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 import tech.vates.xenorchestra.client.ApiException;
 
 import javax.net.ssl.SSLException;
+import java.util.regex.Pattern;
 
 public final class XoErrors {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern BAD_POWER_STATE = Pattern.compile("VM_BAD_POWER_STATE\\(([^)]*)\\)");
+    private static final int MAX_DATA = 200;
+
     private XoErrors() {
     }
 
@@ -42,10 +49,60 @@ public final class XoErrors {
 
         var message = new StringBuilder("Xen Orchestra call '").append(action).append("' failed with HTTP ").append(code);
         if (StringUtils.isNotBlank(e.getResponseBody())) {
-            message.append(": ").append(StringUtils.abbreviate(e.getResponseBody(), 1000));
+            message.append(": ").append(withXapiHint(singleLine(e.getResponseBody())));
         }
         message.append(". ").append(hint(code));
         return new IllegalStateException(message.toString());
+    }
+
+    /**
+     * Appends an explanation to the raw XAPI error codes users hit most, keeping the original text.
+     */
+    public static String withXapiHint(String message) {
+        if (message == null) {
+            return null;
+        }
+        if (message.contains("VM_LACKS_FEATURE")) {
+            return message + " (the VM guest tools (PV drivers) are not running yet: wait for the guest to finish booting and retry, or set `force: true` where the task supports it)";
+        }
+        var badState = BAD_POWER_STATE.matcher(message);
+        if (badState.find()) {
+            var args = badState.group(1).split(",");
+            if (args.length >= 3) {
+                return message + " (the VM is " + args[args.length - 1].trim() + " but this operation needs it " + args[args.length - 2].trim() + ")";
+            }
+            return message + " (the VM is not in the power state this operation needs)";
+        }
+        return message;
+    }
+
+    /**
+     * XO answers errors with a multi-line JSON body: keep its message on one line, capped.
+     */
+    static String singleLine(String body) {
+        String text = null;
+        try {
+            var json = JSON.readTree(body);
+            for (var field : new String[]{"message", "error"}) {
+                if (json.path(field).isTextual()) {
+                    text = json.get(field).asText();
+                    break;
+                }
+            }
+            if (text != null && json.hasNonNull("data")) {
+                var data = collapse(json.get("data").toString());
+                if (data.length() <= MAX_DATA) {
+                    text += " (data: " + data + ")";
+                }
+            }
+        } catch (JsonProcessingException ignored) {
+            // not JSON: fall through to the raw text
+        }
+        return StringUtils.abbreviate(collapse(text != null ? text : body), 1000);
+    }
+
+    private static String collapse(String text) {
+        return text.trim().replaceAll("\\s+", " ");
     }
 
     private static String hint(int code) {

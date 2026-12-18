@@ -5,9 +5,6 @@ import io.kestra.core.runners.RunContext;
 
 import java.time.Duration;
 
-/**
- * Rendered, validated connection settings shared by every task.
- */
 public record XoConnection(
     String restBaseUri,
     String token,
