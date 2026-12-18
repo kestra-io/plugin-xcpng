@@ -1,0 +1,8 @@
+group: io.kestra.plugin.xcpng.task
+name: "task"
+title: "Xen Orchestra task"
+description: "Tasks that wait for or abort Xen Orchestra tasks."
+body: "Every asynchronous XO action returns a taskId. WaitForTask resumes waiting for it and AbortTask asks XO to cancel it."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"

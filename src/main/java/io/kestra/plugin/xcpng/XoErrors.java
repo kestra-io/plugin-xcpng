@@ -1,0 +1,136 @@
+package io.kestra.plugin.xcpng;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.lang3.StringUtils;
+import tech.vates.xenorchestra.client.ApiException;
+
+import javax.net.ssl.SSLException;
+import java.util.regex.Pattern;
+
+public final class XoErrors {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern BAD_POWER_STATE = Pattern.compile("VM_BAD_POWER_STATE\\(([^)]*)\\)");
+    private static final int MAX_DATA = 200;
+
+    private XoErrors() {
+    }
+
+    @FunctionalInterface
+    public interface ApiCall<T> {
+        T call() throws ApiException;
+    }
+
+    @FunctionalInterface
+    public interface ApiRun {
+        void run() throws ApiException;
+    }
+
+    public static <T> T call(String action, ApiCall<T> call) {
+        try {
+            return call.call();
+        } catch (ApiException e) {
+            throw translate(action, e);
+        }
+    }
+
+    public static void run(String action, ApiRun run) {
+        call(action, () -> {
+            run.run();
+            return null;
+        });
+    }
+
+    public static IllegalStateException translate(String action, ApiException e) {
+        var code = e.getCode();
+        if (code == 0) {
+            return new IllegalStateException(connectionMessage(action, e));
+        }
+
+        var message = new StringBuilder("Xen Orchestra call '").append(action).append("' failed with HTTP ").append(code);
+        if (StringUtils.isNotBlank(e.getResponseBody())) {
+            message.append(": ").append(withXapiHint(singleLine(e.getResponseBody())));
+        }
+        message.append(". ").append(hint(code));
+        return new IllegalStateException(message.toString());
+    }
+
+    /**
+     * Appends an explanation to the raw XAPI error codes users hit most, keeping the original text.
+     */
+    public static String withXapiHint(String message) {
+        if (message == null) {
+            return null;
+        }
+        if (message.contains("VM_LACKS_FEATURE")) {
+            return message + " (the VM guest tools (PV drivers) are not running yet: wait for the guest to finish booting and retry, or set `force: true` where the task supports it)";
+        }
+        var badState = BAD_POWER_STATE.matcher(message);
+        if (badState.find()) {
+            var args = badState.group(1).split(",");
+            if (args.length >= 3) {
+                return message + " (the VM is " + args[args.length - 1].trim() + " but this operation needs it " + args[args.length - 2].trim() + ")";
+            }
+            return message + " (the VM is not in the power state this operation needs)";
+        }
+        return message;
+    }
+
+    /**
+     * XO answers errors with a multi-line JSON body: keep its message on one line, capped.
+     */
+    static String singleLine(String body) {
+        String text = null;
+        try {
+            var json = JSON.readTree(body);
+            for (var field : new String[]{"message", "error"}) {
+                if (json.path(field).isTextual()) {
+                    text = json.get(field).asText();
+                    break;
+                }
+            }
+            if (text != null && json.hasNonNull("data")) {
+                var data = collapse(json.get("data").toString());
+                if (data.length() <= MAX_DATA) {
+                    text += " (data: " + data + ")";
+                }
+            }
+        } catch (JsonProcessingException ignored) {
+            // not JSON: fall through to the raw text
+        }
+        return StringUtils.abbreviate(collapse(text != null ? text : body), 1000);
+    }
+
+    private static String collapse(String text) {
+        return text.trim().replaceAll("\\s+", " ");
+    }
+
+    private static String hint(int code) {
+        return switch (code) {
+            case 401 -> "Check that the token or the username and password are valid and have not been revoked.";
+            case 403 -> "The authenticated user lacks the permission for this operation: check its XO ACLs and RBAC privileges, or use an admin token.";
+            case 404 -> "The object does not exist, or this XO version does not expose the endpoint: check the id and that your XO is recent enough.";
+            case 409 -> "The object is in a state that does not allow this operation.";
+            default -> code >= 500 ? "Xen Orchestra reported an internal error: check its logs." : "Check the request properties.";
+        };
+    }
+
+    private static String rootCause(Throwable e) {
+        var root = e;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        return root.getMessage() == null ? root.getClass().getSimpleName() : root.getClass().getSimpleName() + ": " + root.getMessage();
+    }
+
+    private static String connectionMessage(String action, ApiException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SSLException) {
+                return "Xen Orchestra call '" + action + "' failed on the TLS handshake (" + cause.getMessage()
+                    + "). For a self-signed or privately signed certificate, set 'insecure: true' (unsafe) or add the CA to the worker's trust store.";
+            }
+        }
+        return "Xen Orchestra call '" + action + "' failed: cannot reach the server (" + rootCause(e)
+            + "). Check the 'url', the network path and that XO is running.";
+    }
+}

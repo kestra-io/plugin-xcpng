@@ -1,16 +1,75 @@
-This is the Kestra plugin template. Use it as a starting point for building a new plugin.
+# How to use the XCP-ng plugin
 
-## What this template ships
+This plugin manages [XCP-ng](https://xcp-ng.org) virtual machines through [Xen Orchestra](https://xen-orchestra.com) (XO), using its REST API (`/rest/v0`) and the official generated Java SDK. It requires Kestra 2.0.0 or later.
 
-- `Example` is a sample `RunnableTask` that reverses an input string.
-- `Trigger` is a sample polling trigger that fires an execution at random.
+## Authentication
 
-## How to build your plugin
+Every task takes the same connection properties:
 
-1. Rename the package `io.kestra.plugin.xcpng` to your own, for example `io.kestra.plugin.myservice`.
-2. Update `group`, `name`, `title`, and `description` in `src/main/resources/metadata/index.yaml`.
-3. Replace `src/main/resources/icons/plugin-icon.svg` with your service's icon.
-4. Replace the `Example` and `Trigger` classes with your real tasks and triggers.
-5. Replace this how-to with documentation for your plugin.
+- `url` (required): base URL of Xen Orchestra, for example `https://xo.example.org`. The `/rest/v0` suffix and a trailing slash are optional.
+- `token`: XO authentication token. Preferred, because it is revocable and exposes no password. Secret.
+- `username` and `password`: basic authentication, as an alternative to `token`. Secret.
+- `insecure`: skips TLS certificate and host name verification for the calls of the task. Defaults to `false`. Only use it for a self-signed Xen Orchestra appliance you trust, or add its CA to the worker's trust store.
 
-Run `./gradlew lintPluginDocs` before pushing to validate the plugin documentation.
+Set exactly one authentication form: `token`, or `username` with `password`. Setting both, or neither, fails before any call is made.
+
+Store credentials as [secrets](https://kestra.io/docs/concepts/secret) and set the connection on each task. Kestra 2.0 removed `pluginDefaults`, so a flow-level `variables` entry avoids repeating the URL:
+
+```yaml
+id: xcpng_example
+namespace: company.team
+
+variables:
+  xo_url: https://xo.example.org
+
+tasks:
+  - id: list
+    type: io.kestra.plugin.xcpng.vm.ListVms
+    url: "{{ vars.xo_url }}"
+    token: "{{ secret('XO_TOKEN') }}"
+```
+
+In Enterprise Edition, a [Policy](https://kestra.io/docs/enterprise/governance/policies) can inject these values into every task. See the [plugin defaults removal](https://kestra.io/docs/migration-guide/v2.0.0/plugin-defaults-removed) migration page.
+
+The calls go straight from the worker to the `url`, so they are not covered by Kestra's HTTP allow-list: restrict outbound access at the network level if you need to. The `url` must not carry a query string, a fragment or `user:password@` credentials.
+
+A non-admin token is limited by its XO ACLs and RBAC privileges. A `403` error means the user lacks the permission listed in the task description.
+
+## Asynchronous actions
+
+Starting, stopping, cloning, snapshotting or migrating a VM returns an XO task. Those tasks share two properties:
+
+- `waitForCompletion` (default `true`): wait until the XO task succeeds, and fail if it fails with the XO error message.
+- `waitTimeout` (default `PT30M`): maximum wait. When it expires the Kestra task fails but the XO task keeps running; its `taskId` is logged. This is separate from the generic `timeout` property of Kestra tasks, which kills the Kestra task and aborts the XO task.
+
+Their outputs always include `taskId` and `status` (`success`, or `pending` with `waitForCompletion: false`). A failed or interrupted XO task fails the Kestra task. With `waitForCompletion: false` the task returns immediately and `task.WaitForTask` can pick the XO task up later. Killing a waiting Kestra task asks XO to abort the XO task.
+
+## Tasks
+
+### `vm`
+
+- `ListVms`: lists VMs with `fields`, `filter` (XO live-filter syntax), `limit` (1000 by default, raise it to get more) and `fetchType` (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`). Use `fetchType: STORE` on large estates.
+- `GetVm`: returns the main attributes of a VM. `waitForIp` polls until the guest tools report an address, which is exposed in `addresses`.
+- `CreateVm`: creates a VM from a `template` in a `poolId`. Returns `vmId`. Disks (`vdis`), network interfaces (`vifs`) and `install` use the field names of the XO `create_vm` API.
+- `CloneVm`: fast clone by default, or a full copy to `srId`. Returns `vmId`.
+- `UpdateVm`: updates fields and adds or removes tags. Synchronous.
+- `DeleteVm`: deletes a VM. Synchronous.
+- `StartVm`, `StopVm`, `RebootVm`, `SuspendVm`, `ResumeVm`, `PauseVm`, `UnpauseVm`: power actions. `StopVm` and `RebootVm` are clean by default and hard with `force: true`.
+- `MigrateVm`: live migration to `hostId`, with optional storage and network mappings for cross-pool moves.
+
+### `snapshot`
+
+- `CreateVmSnapshot`: returns `snapshotId`.
+- `ListVmSnapshots`: lists snapshots, optionally of one `vmId`.
+- `DeleteVmSnapshot`: deletes a snapshot. Synchronous.
+- `RevertVmSnapshot`: reverts a VM to `snapshotId`, optionally taking a snapshot of the current state first with `snapshotBefore`.
+
+### `template`
+
+- `ListTemplates`: lists VM templates.
+- `DeleteTemplate`: deletes a template. XO refuses to delete its default templates.
+
+### `task`
+
+- `WaitForTask`: waits for an XO `taskId`.
+- `AbortTask`: asks XO to abort an XO `taskId`.

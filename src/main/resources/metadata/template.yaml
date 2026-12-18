@@ -1,0 +1,8 @@
+group: io.kestra.plugin.xcpng.template
+name: "template"
+title: "XCP-ng VM template"
+description: "Tasks that list and delete VM templates."
+body: "Use ListTemplates to find the template id to pass to vm.CreateVm."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
