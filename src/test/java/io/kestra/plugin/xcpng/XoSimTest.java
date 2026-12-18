@@ -59,6 +59,18 @@ class XoSimTest {
     }
 
     @Test
+    void list_vms_with_a_fields_list_returns_only_those_keys() throws Exception {
+        var output = ListVms.builder().id("sim-list-fields").type(ListVms.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).fields(Property.ofValue(java.util.List.of("name_label", "power_state"))).build()
+            .run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getSize(), is(2));
+        var web = output.getItems().stream().filter(item -> "web-01".equals(item.get("name_label"))).findFirst().orElseThrow();
+        assertThat(web.get("power_state"), notNullValue());
+        assertThat(web.keySet(), containsInAnyOrder("name_label", "power_state"));
+    }
+
+    @Test
     void get_a_listed_vm() throws Exception {
         var rc = runContextFactory.of(Map.of());
         var list = ListVms.builder().id("sim-get-list").type(ListVms.class.getName())

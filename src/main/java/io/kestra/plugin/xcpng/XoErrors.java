@@ -48,7 +48,7 @@ public final class XoErrors {
             message.append(": ").append(StringUtils.abbreviate(e.getResponseBody(), 1000));
         }
         message.append(". ").append(hint(code));
-        return new IllegalStateException(message.toString(), e);
+        return new IllegalStateException(message.toString());
     }
 
     private static String hint(int code) {

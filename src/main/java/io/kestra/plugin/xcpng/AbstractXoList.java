@@ -19,8 +19,10 @@ import tech.vates.xenorchestra.client.ApiException;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Base for the {@code List*} tasks: renders the shared query options and shapes the result according to {@code fetchType}.
@@ -36,11 +38,11 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
     @Schema(
         title = "Fields to return",
         description = """
-            Comma-separated list of XO fields to return for each object, for example `id,name_label,power_state`. Always set it on large estates: without \
-            `fields` XO only lists resource URIs. Only fields known to the XO SDK model are returned."""
+            XO fields to return for each object, as a YAML list or a comma-separated string, for example `[id, name_label, power_state]`. Always set it on large \
+            estates: without `fields` XO only lists resource URIs. Only fields known to the XO SDK model are returned."""
     )
     @PluginProperty(group = "processing")
-    private Property<String> fields;
+    private Property<List<String>> fields;
 
     @Schema(
         title = "XO filter",
@@ -76,7 +78,15 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     @Override
     public ListOutput run(RunContext runContext) throws Exception {
-        var rFields = runContext.render(fields).as(String.class).orElse(defaultFields());
+        var rFields = runContext.render(fields).asList(String.class).stream()
+            .flatMap(entry -> Arrays.stream(entry.split(",")))
+            .map(String::trim)
+            .filter(field -> !field.isEmpty())
+            .collect(Collectors.joining(","));
+        if (rFields.isEmpty()) {
+            rFields = defaultFields();
+        }
+        var effectiveFields = rFields;
         var rFilter = effectiveFilter(runContext, runContext.render(filter).as(String.class).orElse(null));
         var rLimit = runContext.render(limit).as(Integer.class).orElse(null);
         if (rLimit != null && (rLimit < 1 || rLimit > MAX_LIMIT)) {
@@ -86,7 +96,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
         var client = connect(runContext);
         var items = XoItems.toItems(
-            XoErrors.call("list", () -> fetch(client, rFields, rFilter, rLimit == null ? null : rLimit.doubleValue())),
+            XoErrors.call("list", () -> fetch(client, effectiveFields, rFilter, rLimit == null ? null : rLimit.doubleValue())),
             client.apiClient().getObjectMapper()
         );
         runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());

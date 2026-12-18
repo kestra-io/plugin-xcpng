@@ -156,6 +156,17 @@ class VmTasksTest extends AbstractXoStubTest {
     }
 
     @Test
+    void http_errors_do_not_attach_an_empty_cause() {
+        stub.on("DELETE", "/vms/vm-1", Response.json(400, "{\"error\":\"bad\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> DeleteVm.builder().id(id()).type(DeleteVm.class.getName())
+            .url(prop(stub.url())).token(prop(TOKEN)).vmId(prop("vm-1")).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 400"));
+        assertThat(e.getCause(), nullValue());
+    }
+
+    @Test
     void clone_vm_full_copy_targets_the_storage_repository() throws Exception {
         stub.on("POST", "/vms/vm-1/actions/clone", new Response(202, "", Map.of("Location", "/rest/v0/tasks/t-clone")));
         taskSucceeds("t-clone", "{\"id\":\"vm-clone\"}");
@@ -256,7 +267,7 @@ class VmTasksTest extends AbstractXoStubTest {
         stub.on("GET", "/vms", Response.json(200, "[{\"id\":\"vm-1\",\"name_label\":\"a\",\"power_state\":\"Running\"},{\"id\":\"vm-2\",\"name_label\":\"b\",\"power_state\":\"Halted\"}]"));
 
         var output = ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .fields(prop("id,name_label,power_state")).filter(prop("power_state:Running")).limit(prop(10)).build().run(runContext());
+            .fields(prop(List.of("id", "name_label", "power_state"))).filter(prop("power_state:Running")).limit(prop(10)).build().run(runContext());
 
         assertThat(output.getSize(), is(2));
         assertThat(output.getItems().getFirst().get("name_label"), is("a"));
@@ -272,6 +283,27 @@ class VmTasksTest extends AbstractXoStubTest {
             .url(prop(stub.url())).token(prop(TOKEN)).limit(prop(0)).build().run(runContext()));
 
         assertThat(e.getMessage(), containsString("'limit' must be between 1 and"));
+    }
+
+    @Test
+    void list_vms_sends_a_user_fields_list_as_a_comma_separated_query() throws Exception {
+        stub.on("GET", "/vms", Response.json(200, "[{\"name_label\":\"a\",\"power_state\":\"Running\"}]"));
+
+        var output = ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .fields(prop(List.of("name_label", "power_state"))).build().run(runContext());
+
+        assertThat(stub.requests("GET", "/vms").getFirst().query(), containsString("fields=name_label%2Cpower_state&"));
+        assertThat(output.getItems().getFirst().get("name_label"), is("a"));
+    }
+
+    @Test
+    void list_vms_accepts_a_comma_separated_string_for_fields() throws Exception {
+        stub.on("GET", "/vms", Response.json(200, "[]"));
+
+        ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .fields(prop(List.of("name_label, power_state"))).build().run(runContext());
+
+        assertThat(stub.requests("GET", "/vms").getFirst().query(), containsString("fields=name_label%2Cpower_state&"));
     }
 
     @Test

@@ -28,7 +28,7 @@ class SimShapedResponsesTest extends AbstractXoStubTest {
         stub.on("GET", "/vms", Response.json(200, fixture("vms.json")));
 
         var output = ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .fields(prop("*")).build().run(runContext());
+            .fields(prop(java.util.List.of("*"))).build().run(runContext());
 
         assertThat(output.getSize(), is(2));
         assertThat(output.getItems().getFirst().get("name_label"), is("web-01"));
@@ -42,9 +42,9 @@ class SimShapedResponsesTest extends AbstractXoStubTest {
             .on("GET", "/vm-templates", Response.json(200, fixture("vm-templates.json")));
 
         var snapshots = ListVmSnapshots.builder().id(id()).type(ListVmSnapshots.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .fields(prop("*")).build().run(runContext());
+            .fields(prop(java.util.List.of("*"))).build().run(runContext());
         var templates = ListTemplates.builder().id(id()).type(ListTemplates.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .fields(prop("*")).build().run(runContext());
+            .fields(prop(java.util.List.of("*"))).build().run(runContext());
 
         assertThat(snapshots.getItems().getFirst().get("name_label"), is("web-01-snap"));
         assertThat(templates.getSize(), is(2));
