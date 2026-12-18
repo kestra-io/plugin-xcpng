@@ -4,8 +4,11 @@ services:
     platform: linux/amd64
     environment:
       PORT: "3001"
+      FIXTURES_DIR: /fixtures
     ports:
       - "127.0.0.1:3001:3001"
+    volumes:
+      - ./src/test/resources/xo-sim-fixtures:/fixtures:ro
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://localhost:3001/ping"]
       interval: 1s

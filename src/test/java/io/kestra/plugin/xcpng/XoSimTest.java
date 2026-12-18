@@ -16,13 +16,15 @@ import java.net.Socket;
 import java.util.Map;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Runs against the Vates xo-api-sim simulator started by {@code .github/setup-unit.sh} (port 3001).
+ * It serves the fixtures in {@code src/test/resources/xo-sim-fixtures}: the image's built-in set has no VM or snapshot.
  * The simulator image is amd64 only: off CI, the suite is skipped when nothing listens on the port.
  */
 @KestraTest
@@ -51,8 +53,8 @@ class XoSimTest {
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
             .run(runContextFactory.of(Map.of()));
 
-        assertThat(output.getSize(), greaterThan(0));
-        assertThat(output.getItems().getFirst().get("id"), notNullValue());
+        assertThat(output.getSize(), is(2));
+        assertThat(output.getItems().stream().map(item -> item.get("name_label")).toList(), containsInAnyOrder("web-01", "db-01"));
     }
 
     @Test
@@ -66,6 +68,7 @@ class XoSimTest {
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).vmId(Property.ofValue(vmId)).build().run(rc);
 
         assertThat(output.getVm().get("id"), is(vmId));
+        assertThat(output.getPowerState(), notNullValue());
     }
 
     @Test
@@ -74,7 +77,8 @@ class XoSimTest {
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
             .run(runContextFactory.of(Map.of()));
 
-        assertThat(output.getSize(), greaterThan(0));
+        assertThat(output.getSize(), is(2));
+        assertThat(output.getItems().getFirst().get("name_label").toString(), containsString("Debian 12"));
     }
 
     @Test
@@ -83,6 +87,7 @@ class XoSimTest {
             .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
             .run(runContextFactory.of(Map.of()));
 
-        assertThat(output.getSize(), notNullValue());
+        assertThat(output.getSize(), is(1));
+        assertThat(output.getItems().getFirst().get("name_label"), is("web-01-snap"));
     }
 }
