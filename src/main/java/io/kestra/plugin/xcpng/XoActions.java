@@ -66,10 +66,7 @@ public final class XoActions {
         }
     }
 
-    /**
-     * Reads a collection as raw JSON for the SDK models that cannot hold the payload. Without {@code fields} XO
-     * answers with resource hrefs, so the elements are plain strings or maps.
-     */
+    // raw JSON for the SDK models that cannot hold the payload; without `fields` XO answers with hrefs, so elements may be plain strings
     public static List<Object> getCollection(XoClient client, String path, String fields, String filter, Double limit) throws ApiException {
         var query = new ArrayList<String>();
         query.add("fields=" + ApiClient.urlEncode(fields));

@@ -101,28 +101,29 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
         double rFetchLimit = rFetchType == FetchType.FETCH_ONE ? 1 : rLimit;
 
-        var client = connect(runContext);
-        Object fetched;
-        try {
-            fetched = fetch(runContext, client, effectiveFields, rFilter, rFetchLimit);
-        } catch (ApiException e) {
-            throw XoErrors.translate("list " + collectionPath(), e, StringUtils.isNotBlank(rFilter));
-        }
-        var items = XoItems.toItems(fetched, client.apiClient().getObjectMapper());
-        runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
-        if (rFetchType != FetchType.FETCH_ONE && items.size() >= rLimit) {
-            runContext.logger().warn("The result reached the limit of {} objects and may be truncated: raise 'limit' to get more", rLimit);
-        }
-
-        var output = ListOutput.builder().size(items.size());
-        switch (rFetchType) {
-            case FETCH -> output.items(items);
-            case FETCH_ONE -> output.item(items.isEmpty() ? null : items.getFirst());
-            case STORE -> output.uri(store(runContext, items));
-            case NONE -> {
+        try (var client = connect(runContext)) {
+            Object fetched;
+            try {
+                fetched = fetch(runContext, client, effectiveFields, rFilter, rFetchLimit);
+            } catch (ApiException e) {
+                throw XoErrors.translate("list " + collectionPath(), e, StringUtils.isNotBlank(rFilter));
             }
+            var items = XoItems.toItems(fetched, client.apiClient().getObjectMapper());
+            runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
+            if (rFetchType != FetchType.FETCH_ONE && items.size() >= rLimit) {
+                runContext.logger().warn("The result reached the limit of {} objects and may be truncated: raise 'limit' to get more", rLimit);
+            }
+
+            var output = ListOutput.builder().size(items.size());
+            switch (rFetchType) {
+                case FETCH -> output.items(items);
+                case FETCH_ONE -> output.item(items.isEmpty() ? null : items.getFirst());
+                case STORE -> output.uri(store(runContext, items));
+                case NONE -> {
+                }
+            }
+            return output.build();
         }
-        return output.build();
     }
 
     private static URI store(RunContext runContext, List<Map<String, Object>> items) throws IOException {

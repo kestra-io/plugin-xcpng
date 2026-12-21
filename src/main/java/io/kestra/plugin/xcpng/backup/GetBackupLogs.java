@@ -99,10 +99,11 @@ public class GetBackupLogs extends AbstractXoList {
             return super.run(runContext);
         }
 
-        var client = connect(runContext);
-        var log = XoErrors.call("get backup log " + rLogId, () -> XoActions.getObject(client, "/backup-logs/" + ApiClient.urlEncode(rLogId)));
-        var item = XoItems.toItems(List.of(log), client.apiClient().getObjectMapper()).getFirst();
-        return ListOutput.builder().size(1).item(item).build();
+        try (var client = connect(runContext)) {
+            var log = XoErrors.call("get backup log " + rLogId, () -> XoActions.getObject(client, "/backup-logs/" + ApiClient.urlEncode(rLogId)));
+            var item = XoItems.toItems(List.of(log), client.apiClient().getObjectMapper()).getFirst();
+            return ListOutput.builder().size(1).item(item).build();
+        }
     }
 
     // the SDK model cannot hold the nested `tasks` of a log ("no match found"), so logs are read as raw JSON

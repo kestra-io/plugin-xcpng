@@ -76,14 +76,15 @@ public class WaitForTask extends AbstractXoTask implements RunnableTask<WaitForT
         var rTaskId = runContext.render(taskId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'taskId' is required"));
         var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(30));
 
-        var client = connect(runContext);
-        var result = new XoTaskWaiter(client, runContext.logger()).await(rTaskId, rTimeout);
+        try (var client = connect(runContext)) {
+            var result = new XoTaskWaiter(client, runContext.logger()).await(rTaskId, rTimeout);
 
-        return Output.builder()
-            .taskId(result.taskId())
-            .status(result.status())
-            .result(result.result())
-            .build();
+            return Output.builder()
+                .taskId(result.taskId())
+                .status(result.status())
+                .result(result.result())
+                .build();
+        }
     }
 
     @SuperBuilder

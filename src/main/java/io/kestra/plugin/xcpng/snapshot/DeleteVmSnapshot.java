@@ -58,9 +58,10 @@ public class DeleteVmSnapshot extends AbstractXoTask implements RunnableTask<Voi
     public VoidOutput run(RunContext runContext) throws Exception {
         var rSnapshotId = runContext.render(snapshotId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'snapshotId' is required"));
 
-        var client = connect(runContext);
-        XoErrors.run("delete snapshot " + rSnapshotId, () -> client.vms().deleteVmSnapshot(rSnapshotId));
-        runContext.logger().info("Deleted snapshot {}", rSnapshotId);
-        return null;
+        try (var client = connect(runContext)) {
+            XoErrors.run("delete snapshot " + rSnapshotId, () -> client.vms().deleteVmSnapshot(rSnapshotId));
+            runContext.logger().info("Deleted snapshot {}", rSnapshotId);
+            return null;
+        }
     }
 }

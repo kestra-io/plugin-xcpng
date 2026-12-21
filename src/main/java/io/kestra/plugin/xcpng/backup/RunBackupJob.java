@@ -18,9 +18,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import tech.vates.xenorchestra.client.ApiClient;
-
 import org.slf4j.Logger;
+import tech.vates.xenorchestra.client.ApiClient;
 
 import java.time.Duration;
 import java.util.Map;
@@ -42,7 +41,7 @@ import java.util.Map;
 
         With `waitForCompletion: false`, only the schedule run task id is returned and its status is `pending`: it says nothing about the backup. Read the outcome later with `GetBackupLogs` \
         because `WaitForTask` on that `taskId` only waits for the schedule run task. To get this run's log, filter on `scheduleId:<id>` and on a `start` not before the moment you started it, for example `start:>={{ outputs.<task>.runStart }}`: `runStart` is XO's own start time of this run, so there is no clock skew between Kestra and XO. This keeps only the runs started by this one, provided no other run of the schedule overlaps it. \
-        Backups often take longer than other actions, so `waitTimeout` defaults to 2 hours. Killing the Kestra task asks XO to abort the backup.
+        Backups often take longer than other actions, so `waitTimeout` defaults to 2 hours. Killing the Kestra task stops it and asks XO to abort, but XO records the request without stopping a running backup, which keeps running on XO: read its outcome with `GetBackupLogs`.
 
         Required XO permission: the right to run the backup job and its schedule."""
 )
@@ -149,37 +148,48 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
         var postedAt = System.currentTimeMillis();
         var logger = runContext.logger();
 
-        var client = connect(runContext);
-        // the SDK's runSchedule would drop the Location fallback for the task id
-        var taskId = XoActions.postForTaskId(client, "run schedule " + rScheduleId, "/schedules/" + ApiClient.urlEncode(rScheduleId) + "/actions/run", null);
-        var action = await(runContext, client, taskId);
+        try (var client = connect(runContext)) {
+            // the SDK's runSchedule would drop the Location fallback for the task id
+            var taskId = XoActions.postForTaskId(client, "run schedule " + rScheduleId, "/schedules/" + ApiClient.urlEncode(rScheduleId) + "/actions/run", null);
+            var action = await(runContext, client, taskId);
 
-        // XO's own clock: the backup task and log are dated by XO, and a Kestra clock ahead of it would hide them
-        var xoRunStart = readRunStart(client, taskId, logger);
-        if (!rWait) {
-            return Output.builder().taskId(action.taskId()).status(action.status()).runStart(xoRunStart).build();
-        }
-        var runStart = xoRunStart != null ? (double) xoRunStart : (double) postedAt - 5000;
+            // XO's own clock: the backup task and log are dated by XO, and a Kestra clock ahead of it would hide them
+            var xoRunStart = readRunStart(client, taskId, logger);
+            if (!rWait) {
+                return Output.builder().taskId(action.taskId()).status(action.status()).runStart(xoRunStart).build();
+            }
+            var runStart = xoRunStart != null ? xoRunStart : postedAt - 5000;
 
-        var lookupDeadline = Math.min(System.nanoTime() + rLookup.toNanos(), deadline);
-        while (true) {
-            var backupTask = XoErrors.call("find the backup run of schedule " + rScheduleId, () -> BackupRuns.findTask(client, rScheduleId, runStart));
-            if (backupTask.isPresent()) {
-                logger.info("Backup run task {} found for schedule {}", backupTask.get(), rScheduleId);
-                return waitForBackupTask(runContext, client, action.taskId(), backupTask.get(), rScheduleId, remaining(deadline), xoRunStart);
+            var lookupDeadline = Math.min(System.nanoTime() + rLookup.toNanos(), deadline);
+            while (true) {
+                failIfKilled("while looking for the backup run of schedule " + rScheduleId + ": the backup may keep running on XO");
+                var backupTask = XoErrors.call("find the backup run of schedule " + rScheduleId, () -> BackupRuns.findTask(client, rScheduleId, runStart));
+                if (backupTask.isPresent()) {
+                    logger.info("Backup run task {} found for schedule {}", backupTask.get(), rScheduleId);
+                    return waitForBackupTask(runContext, client, action.taskId(), backupTask.get(), rScheduleId, remaining(deadline), xoRunStart);
+                }
+                var backupLog = XoErrors.call("find the backup log of schedule " + rScheduleId, () -> BackupRuns.findLog(client, rScheduleId, runStart));
+                if (backupLog.isPresent()) {
+                    var logId = String.valueOf(backupLog.get().get("id"));
+                    logger.info("No backup run task found yet, following backup log {} of schedule {}", logId, rScheduleId);
+                    return waitForBackupLog(client, logger, action.taskId(), logId, rScheduleId, deadline, xoRunStart);
+                }
+                if (System.nanoTime() >= lookupDeadline) {
+                    throw new IllegalStateException(
+                        "The schedule " + rScheduleId + " was started (XO task '" + taskId + "') but no backup run task or backup log for it appeared within " + rLookup
+                            + ", so its outcome is unknown. Check it with GetBackupLogs (filter `scheduleId:" + rScheduleId + "`), or raise 'backupLookupTimeout'."
+                    );
+                }
+                Thread.sleep(LOOKUP_PAUSE.toMillis());
             }
-            var backupLog = XoErrors.call("find the backup log of schedule " + rScheduleId, () -> BackupRuns.findLog(client, rScheduleId, runStart));
-            if (backupLog.isPresent()) {
-                logger.info("No backup run task found, using backup log {} of schedule {}", backupLog.get().get("id"), rScheduleId);
-                return waitForBackupLog(client, action.taskId(), backupLog.get(), rScheduleId, deadline, xoRunStart);
-            }
-            if (System.nanoTime() >= lookupDeadline) {
-                throw new IllegalStateException(
-                    "The schedule " + rScheduleId + " was started (XO task '" + taskId + "') but no backup run task or backup log for it appeared within " + rLookup
-                        + ", so its outcome is unknown. Check it with GetBackupLogs (filter `scheduleId:" + rScheduleId + "`), or raise 'backupLookupTimeout'."
+        } catch (Exception e) {
+            if (killRequested()) {
+                logger.warn(
+                    "Killed: XO does not stop a backup once it has started, so the backup of schedule {} keeps running on XO. Read its outcome with GetBackupLogs (filter `scheduleId:{}`).",
+                    rScheduleId, rScheduleId
                 );
             }
-            Thread.sleep(LOOKUP_PAUSE.toMillis());
+            throw e;
         }
     }
 
@@ -192,21 +202,51 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
         return Output.builder().taskId(actionTaskId).status(ended.status()).runStart(runStart).backupTaskId(backupTaskId).build();
     }
 
-    private Output waitForBackupLog(XoClient client, String actionTaskId, Map<String, Object> log, String rScheduleId, long deadline, Long runStart) throws Exception {
-        var logId = String.valueOf(log.get("id"));
-        var current = log;
-        while ("pending".equals(current.get("status"))) {
-            if (System.nanoTime() >= deadline) {
-                throw new IllegalStateException("Timed out waiting for backup log '" + logId + "' of schedule " + rScheduleId + ": the backup is still running on XO. Read it later with GetBackupLogs.");
+    private Output waitForBackupLog(XoClient client, Logger logger, String actionTaskId, String logId, String rScheduleId, long deadline, Long runStart) throws Exception {
+        // a log id is not a task id: the `backup run` task to abort is found through its `runJobId`
+        onKill(() -> abortBackupRun(client, logId, logger));
+        try {
+            // the lookup only holds the summary: the full log carries the nested tasks the failure message comes from
+            var current = readLog(client, logId);
+            while ("pending".equals(current.get("status"))) {
+                failIfKilled("while waiting for backup log '" + logId + "' of schedule " + rScheduleId + ": the backup may keep running on XO");
+                if (System.nanoTime() >= deadline) {
+                    throw new IllegalStateException("Timed out waiting for backup log '" + logId + "' of schedule " + rScheduleId + ": the backup is still running on XO. Read it later with GetBackupLogs.");
+                }
+                Thread.sleep(LOG_POLL_PAUSE.toMillis());
+                current = readLog(client, logId);
             }
-            Thread.sleep(LOG_POLL_PAUSE.toMillis());
-            current = XoErrors.call("get backup log " + logId, () -> XoActions.getObject(client, "/backup-logs/" + ApiClient.urlEncode(logId)));
+            var status = String.valueOf(current.get("status"));
+            if (!"success".equals(status)) {
+                throw backupFailed("backup log '" + logId + "'", rScheduleId, status, BackupRuns.failureMessage(current).orElse(null));
+            }
+            return Output.builder().taskId(actionTaskId).status(status).runStart(runStart).backupLogId(logId).build();
+        } finally {
+            clearOnKill();
         }
-        var status = String.valueOf(current.get("status"));
-        if (!"success".equals(status)) {
-            throw backupFailed("backup log '" + logId + "'", rScheduleId, status, BackupRuns.failureMessage(current).orElse(null));
+    }
+
+    private void failIfKilled(String where) {
+        if (killRequested()) {
+            throw new IllegalStateException("Killed " + where);
         }
-        return Output.builder().taskId(actionTaskId).status(status).runStart(runStart).backupLogId(logId).build();
+    }
+
+    private static Map<String, Object> readLog(XoClient client, String logId) {
+        return XoErrors.call("get backup log " + logId, () -> XoActions.getObject(client, "/backup-logs/" + ApiClient.urlEncode(logId)));
+    }
+
+    private static void abortBackupRun(XoClient client, String logId, Logger logger) {
+        try {
+            var backupTask = BackupRuns.findTaskOfLog(client, logId);
+            if (backupTask.isPresent()) {
+                abort(client, backupTask.get(), logger);
+            } else {
+                logger.warn("No backup run task found for backup log {}: the backup keeps running on XO", logId);
+            }
+        } catch (Exception e) {
+            logger.warn("Could not find the backup run task of backup log {} to abort it: {}", logId, e.getMessage());
+        }
     }
 
     private static Long readRunStart(XoClient client, String taskId, Logger logger) {

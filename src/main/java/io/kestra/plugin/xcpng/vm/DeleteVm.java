@@ -58,9 +58,10 @@ public class DeleteVm extends AbstractXoTask implements RunnableTask<VoidOutput>
     public VoidOutput run(RunContext runContext) throws Exception {
         var rVmId = runContext.render(vmId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'vmId' is required"));
 
-        var client = connect(runContext);
-        XoErrors.run("delete VM " + rVmId, () -> client.vms().deleteVm(rVmId));
-        runContext.logger().info("Deleted VM {}", rVmId);
-        return null;
+        try (var client = connect(runContext)) {
+            XoErrors.run("delete VM " + rVmId, () -> client.vms().deleteVm(rVmId));
+            runContext.logger().info("Deleted VM {}", rVmId);
+            return null;
+        }
     }
 }

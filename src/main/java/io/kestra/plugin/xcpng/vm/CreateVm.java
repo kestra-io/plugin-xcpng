@@ -173,32 +173,33 @@ public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<Create
             .boot(runContext.render(boot).as(Boolean.class).orElse(null))
             .createVtpm(runContext.render(createVtpm).as(Boolean.class).orElse(null));
 
-        var client = connect(runContext);
-        body.template(templateUuid(client, rTemplate));
-        var mapper = client.apiClient().getObjectMapper();
-        var rVdis = XoLists.render(runContext, vdis, Map.class, "vdis");
-        if (!rVdis.isEmpty()) {
-            body.vdis(rVdis.stream()
-                .map(vdi -> XoStrictConversion.convertAnyOf(mapper, vdi, UnbrandCreateVmBodyVdisInner.class, UnbrandCreateVmBodyVdisInner.schemas.values(), "vdis", "field names of the XO create_vm `vdis` entries (snake_case)"))
-                .toList());
-        }
-        var rVifs = XoLists.render(runContext, vifs, Map.class, "vifs");
-        if (!rVifs.isEmpty()) {
-            body.vifs(rVifs.stream()
-                .map(vif -> XoStrictConversion.convertAnyOf(mapper, vif, UnbrandCreateVmBodyVifsInner.class, UnbrandCreateVmBodyVifsInner.schemas.values(), "vifs", "field names of the XO create_vm `vifs` entries (snake_case)"))
-                .toList());
-        }
-        var rInstall = runContext.render(install).asMap(String.class, Object.class);
-        if (!rInstall.isEmpty()) {
-            body.install(XoStrictConversion.convertAnyOf(mapper, rInstall, UnbrandCreateVmBodyInstall.class, UnbrandCreateVmBodyInstall.schemas.values(), "install", "field names of the XO create_vm `install` object"));
-        }
+        try (var client = connect(runContext)) {
+            body.template(templateUuid(client, rTemplate));
+            var mapper = client.apiClient().getObjectMapper();
+            var rVdis = XoLists.render(runContext, vdis, Map.class, "vdis");
+            if (!rVdis.isEmpty()) {
+                body.vdis(rVdis.stream()
+                    .map(vdi -> XoStrictConversion.convertAnyOf(mapper, vdi, UnbrandCreateVmBodyVdisInner.class, UnbrandCreateVmBodyVdisInner.schemas.values(), "vdis", "field names of the XO create_vm `vdis` entries (snake_case)"))
+                    .toList());
+            }
+            var rVifs = XoLists.render(runContext, vifs, Map.class, "vifs");
+            if (!rVifs.isEmpty()) {
+                body.vifs(rVifs.stream()
+                    .map(vif -> XoStrictConversion.convertAnyOf(mapper, vif, UnbrandCreateVmBodyVifsInner.class, UnbrandCreateVmBodyVifsInner.schemas.values(), "vifs", "field names of the XO create_vm `vifs` entries (snake_case)"))
+                    .toList());
+            }
+            var rInstall = runContext.render(install).asMap(String.class, Object.class);
+            if (!rInstall.isEmpty()) {
+                body.install(XoStrictConversion.convertAnyOf(mapper, rInstall, UnbrandCreateVmBodyInstall.class, UnbrandCreateVmBodyInstall.schemas.values(), "install", "field names of the XO create_vm `install` object"));
+            }
 
-        var taskId = XoActions.postForTaskId(client, "create VM in pool " + rPoolId, "/pools/" + ApiClient.urlEncode(rPoolId) + "/actions/create_vm", body);
-        var result = await(runContext, client, taskId);
-        var vmId = result.resultId();
-        runContext.logger().info("Xen Orchestra task {} is {}, VM id: {}", result.taskId(), result.status(), vmId);
+            var taskId = XoActions.postForTaskId(client, "create VM in pool " + rPoolId, "/pools/" + ApiClient.urlEncode(rPoolId) + "/actions/create_vm", body);
+            var result = await(runContext, client, taskId);
+            var vmId = result.resultId();
+            runContext.logger().info("Xen Orchestra task {} is {}, VM id: {}", result.taskId(), result.status(), vmId);
 
-        return Output.builder().taskId(result.taskId()).status(result.status()).vmId(vmId).build();
+            return Output.builder().taskId(result.taskId()).status(result.status()).vmId(vmId).build();
+        }
     }
 
     // create_vm only accepts the bare template uuid, while `ListTemplates` also returns `<poolId>-<uuid>` ids for built-in templates

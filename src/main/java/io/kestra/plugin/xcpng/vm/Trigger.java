@@ -26,6 +26,7 @@ import io.kestra.plugin.xcpng.XoErrors;
 import io.kestra.plugin.xcpng.XoItems;
 import io.kestra.plugin.xcpng.XoLists;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -136,35 +137,48 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(title = "Polling interval", description = "How often Xen Orchestra is polled. Defaults to 1 minute.")
     @Builder.Default
+    @PluginProperty(group = "execution")
     private Duration interval = Duration.ofSeconds(60);
 
     @Schema(
         title = "Xen Orchestra URL",
-        description = "Base URL of Xen Orchestra, for example `https://xo.example.org`. The `/rest/v0` suffix and a trailing slash are optional."
+        description = """
+            Base URL of Xen Orchestra, for example `https://xo.example.org`. The `/rest/v0` suffix and a trailing slash are optional."""
     )
+    @NotNull
     @PluginProperty(group = "connection")
     private Property<String> url;
 
     @Schema(
         title = "Authentication token",
-        description = "XO authentication token. Preferred over a username and password. Set either `token` or `username` and `password`, not both."
+        description = """
+            XO authentication token, sent as the `authenticationToken` cookie. Preferred over a username and password because it is revocable. \
+            Set either `token` or `username` and `password`, not both. A non-admin token is limited by its XO ACLs and RBAC privileges."""
     )
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
     private Property<String> token;
 
-    @Schema(title = "Username", description = "XO user name for basic authentication. Use together with `password`, and not with `token`.")
+    @Schema(
+        title = "Username",
+        description = "XO user name for basic authentication. Use together with `password`, and not with `token`."
+    )
     @PluginProperty(group = "connection")
     private Property<String> username;
 
-    @Schema(title = "Password", description = "XO password for basic authentication. Use together with `username`, and not with `token`.")
+    @Schema(
+        title = "Password",
+        description = "XO password for basic authentication. Use together with `username`, and not with `token`."
+    )
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
     private Property<String> password;
 
     @Schema(
         title = "Skip TLS verification",
-        description = "When `true`, the TLS certificate chain and host name are not checked. Unsafe: only use it for a self-signed Xen Orchestra appliance you trust. Defaults to `false`."
+        description = """
+            When `true`, the TLS certificate chain and host name are not checked for the calls of this trigger. Unsafe: only use it for a self-signed Xen Orchestra \
+            appliance you trust, or add its CA to the worker's trust store instead. Defaults to `false`."""
     )
     @Builder.Default
     @PluginProperty(group = "connection")
@@ -226,12 +240,14 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             fetched.add("name_label");
         }
 
-        var client = XoClientFactory.create(XoConnection.of(runContext, this));
-        // raw JSON: the typed SDK Vm model drops the fields it does not define, so a change to one would go unseen
-        var items = XoItems.toItems(
-            XoErrors.call("list /vms", StringUtils.isNotBlank(rFilter), () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
-            client.apiClient().getObjectMapper()
-        );
+        List<Map<String, Object>> items;
+        try (var client = XoClientFactory.create(XoConnection.of(runContext, this))) {
+            // raw JSON: the typed SDK Vm model drops the fields it does not define, so a change to one would go unseen
+            items = XoItems.toItems(
+                XoErrors.call("list /vms", StringUtils.isNotBlank(rFilter), () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
+                client.apiClient().getObjectMapper()
+            );
+        }
         var current = watchedVms(items, requested, namePattern, logger);
 
         var signature = String.join("|", String.join(",", requested), StringUtils.defaultString(rFilter), StringUtils.defaultString(rNameRegex));

@@ -11,23 +11,18 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-/**
- * XO runs a schedule through two tasks: the REST action task (`run schedule`, always successful once the job is
- * started) and the `backup run` task that holds the real outcome. This finds the second one, or its backup log.
- */
+// XO runs a schedule as a `run schedule` task that always succeeds, plus a `backup run` task and a backup log holding the real outcome
 final class BackupRuns {
     static final String BACKUP_TASK_NAME = "backup run";
+    private static final String TASK_FIELDS = "id,status,start,properties";
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9_-]+");
 
     private BackupRuns() {
     }
 
-    /**
-     * The earliest `backup run` task of the schedule that started at or after the schedule run. The server-side filter
-     * only narrows the list: the match is always checked here too, and an XO that rejects the filter gets an unfiltered list.
-     */
-    static Optional<String> findTask(XoClient client, String scheduleId, double runStart) throws ApiException {
-        var tasks = SAFE_ID.matcher(scheduleId).matches() ? filteredTasks(client, scheduleId) : allTasks(client);
+    // the server-side filters only narrow and bound the list: the match is checked here too, and an XO that rejects the filter gets a bounded fallback
+    static Optional<String> findTask(XoClient client, String scheduleId, long runStart) throws ApiException {
+        var tasks = SAFE_ID.matcher(scheduleId).matches() ? filteredTasks(client, scheduleId, runStart) : tasks(client, startedSince(runStart));
         return tasks.stream()
             .filter(task -> task.get("properties") instanceof Map<?, ?> properties
                 && scheduleId.equals(properties.get("scheduleId"))
@@ -37,28 +32,43 @@ final class BackupRuns {
             .map(task -> String.valueOf(task.get("id")));
     }
 
-    private static List<Map<?, ?>> filteredTasks(XoClient client, String scheduleId) throws ApiException {
+    private static List<Map<?, ?>> filteredTasks(XoClient client, String scheduleId, long runStart) throws ApiException {
         try {
-            return maps(XoActions.getCollection(client, "/tasks", "id,status,start,properties", "properties:(scheduleId:" + scheduleId + ")", null));
+            return tasks(client, "properties:(scheduleId:" + scheduleId + ") " + startedSince(runStart));
         } catch (ApiException e) {
             if (e.getCode() == 400 || e.getCode() >= 500) {
-                return allTasks(client);
+                return tasks(client, startedSince(runStart));
             }
             throw e;
         }
     }
 
-    private static List<Map<?, ?>> allTasks(XoClient client) throws ApiException {
-        return maps(XoActions.getCollection(client, "/tasks", "id,status,start,properties", null, null));
+    // the log id is the `runJobId` of its `backup run` task, and it is not itself a task id
+    static Optional<String> findTaskOfLog(XoClient client, String logId) throws ApiException {
+        if (!SAFE_ID.matcher(logId).matches()) {
+            return Optional.empty();
+        }
+        return tasks(client, "properties:(runJobId:" + logId + ")").stream()
+            .filter(task -> task.get("properties") instanceof Map<?, ?> properties
+                && logId.equals(String.valueOf(properties.get("runJobId")))
+                && BACKUP_TASK_NAME.equals(properties.get("name")))
+            .map(task -> String.valueOf(task.get("id")))
+            .findFirst();
     }
 
-    /**
-     * The earliest backup log of the schedule that started at or after the schedule run. The log only shows up in XO
-     * some seconds after the run, hence the caller's retry.
-     */
-    static Optional<Map<String, Object>> findLog(XoClient client, String scheduleId, double runStart) throws ApiException {
-        var filter = SAFE_ID.matcher(scheduleId).matches() ? "scheduleId:" + scheduleId : null;
-        return maps(XoActions.getCollection(client, "/backup-logs", "id,jobId,scheduleId,status,start,end,tasks", filter, null)).stream()
+    private static List<Map<?, ?>> tasks(XoClient client, String filter) throws ApiException {
+        return maps(XoActions.getCollection(client, "/tasks", TASK_FIELDS, filter, null));
+    }
+
+    private static String startedSince(long runStart) {
+        return "start:>=" + runStart;
+    }
+
+    // no `tasks` field: the nested trees of every run of the schedule would be read each second, the full log is read once it ended
+    static Optional<Map<String, Object>> findLog(XoClient client, String scheduleId, long runStart) throws ApiException {
+        var bound = startedSince(runStart);
+        var filter = SAFE_ID.matcher(scheduleId).matches() ? "scheduleId:" + scheduleId + " " + bound : bound;
+        return maps(XoActions.getCollection(client, "/backup-logs", "id,jobId,scheduleId,status,start,end", filter, null)).stream()
             .filter(log -> scheduleId.equals(log.get("scheduleId")))
             .filter(log -> start(log) >= runStart)
             .min(Comparator.comparingDouble(BackupRuns::start))
@@ -69,10 +79,7 @@ final class BackupRuns {
         return node.get("start") instanceof Number number ? number.doubleValue() : Double.NEGATIVE_INFINITY;
     }
 
-    /**
-     * The message of the first failed step, deepest first: the task or log itself only says `failure`, the cause is in
-     * the `result.message` of a nested task.
-     */
+    // deepest first: the task or log itself only says `failure`, the cause is in the `result.message` of a nested task
     static Optional<String> failureMessage(Map<?, ?> node) {
         if (node.get("tasks") instanceof List<?> children) {
             for (var child : children) {

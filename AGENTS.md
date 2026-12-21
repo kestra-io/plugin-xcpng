@@ -26,7 +26,7 @@ Credentials: `token` (preferred) or `username` with `password`, never both. `ins
 ### Key Plugin Classes
 
 - `io.kestra.plugin.xcpng.AbstractXoTask`: connection properties (`url`, `token`, `username`, `password`, `insecure`).
-- `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout` (`defaultWaitTimeout()` is 30 minutes, overridden to 2 hours by `RunBackupJob`), and aborts the XO task on `kill()`.
+- `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout` (`defaultWaitTimeout()` is 30 minutes, overridden to 2 hours by `RunBackupJob`), and on `kill()` asks XO to abort the XO task, reading the abort task: a refusal is a WARN, and a success only means XO recorded the request (XO does not stop a running backup).
 - `io.kestra.plugin.xcpng.AbstractXoList`: `fields`, `filter`, `limit` and `fetchType` for the `List*` and `GetBackupLogs` tasks; subclasses implement `fetch(RunContext, XoClient, ...)`.
 - `io.kestra.plugin.xcpng.XoActions`: raw POST and GET helpers (task id from body, then `Location`).
 - `io.kestra.plugin.xcpng.XoTaskWaiter`: long-polls `GET /tasks/{id}?wait=true`.

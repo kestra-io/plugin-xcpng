@@ -1,6 +1,7 @@
 package io.kestra.plugin.xcpng.backup;
 
 import io.kestra.core.models.tasks.common.FetchType;
+import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
 import io.kestra.plugin.xcpng.XoStubServer.Response;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -17,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.instanceOf;
@@ -223,7 +226,7 @@ class BackupTasksTest extends AbstractXoStubTest {
         assertThat(output.getBackupTaskId(), is("bk-1"));
         assertThat(output.getBackupLogId(), nullValue());
         assertThat(output.getStatus(), is("success"));
-        assertThat(queryOf("GET", "/tasks"), containsString("filter=properties:(scheduleId:sched-1)"));
+        assertThat(queryOf("GET", "/tasks"), containsString("filter=properties:(scheduleId:sched-1) start:>=1000"));
         assertThat(stub.requests("GET", "/tasks/bk-1").getFirst().query(), containsString("wait=true"));
     }
 
@@ -269,15 +272,18 @@ class BackupTasksTest extends AbstractXoStubTest {
     }
 
     @Test
-    void run_backup_job_retries_the_task_list_without_filter_when_xo_rejects_it() throws Exception {
+    void run_backup_job_bounds_the_task_list_by_start_when_xo_rejects_the_schedule_filter() throws Exception {
         scheduleRunTask();
-        stub.on("GET", "/tasks", request -> request.query().contains("filter")
+        stub.on("GET", "/tasks", request -> URLDecoder.decode(request.query(), StandardCharsets.UTF_8).contains("properties:(scheduleId")
                 ? Response.json(400, "{\"error\":\"parse error\"}")
                 : Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
             .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "success", null)));
 
         assertThat(runFast().build().run(runContext()).getBackupTaskId(), is("bk-1"));
-        assertThat(stub.requests("GET", "/tasks"), hasSize(2));
+        var queries = stub.requests("GET", "/tasks").stream().map(r -> URLDecoder.decode(r.query(), StandardCharsets.UTF_8)).toList();
+        assertThat(queries, hasSize(2));
+        assertThat(queries.get(1), containsString("filter=start:>=1000"));
+        assertThat(queries.get(1), not(containsString("properties:(")));
     }
 
     private static String backupLog(String status, String tasks) {
@@ -288,21 +294,26 @@ class BackupTasksTest extends AbstractXoStubTest {
     void run_backup_job_falls_back_to_the_backup_log_when_there_is_no_backup_task() throws Exception {
         scheduleRunTask();
         stub.on("GET", "/tasks", Response.json(200, "[]"))
-            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("success", null) + ",{\"id\":\"1\",\"scheduleId\":\"sched-1\",\"status\":\"failure\",\"start\":10}]"));
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("success", null) + ",{\"id\":\"1\",\"scheduleId\":\"sched-1\",\"status\":\"failure\",\"start\":10}]"))
+            .on("GET", "/backup-logs/3000", Response.json(200, backupLog("success", null)));
 
         var output = runFast().build().run(runContext());
 
         assertThat(output.getBackupLogId(), is("3000"));
         assertThat(output.getBackupTaskId(), nullValue());
         assertThat(output.getStatus(), is("success"));
-        assertThat(queryOf("GET", "/backup-logs"), containsString("filter=scheduleId:sched-1"));
+        var query = queryOf("GET", "/backup-logs");
+        assertThat(query, containsString("filter=scheduleId:sched-1 start:>=1000"));
+        assertThat(query, containsString("fields=id,jobId,scheduleId,status,start,end&"));
+        assertThat(query, not(containsString("tasks")));
     }
 
     @Test
     void run_backup_job_fails_from_the_backup_log_with_the_task_message() {
         scheduleRunTask();
         stub.on("GET", "/tasks", Response.json(200, "[]"))
-            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("failure", "[{\"status\":\"failure\",\"result\":{\"message\":\"remote unreachable\"}}]") + "]"));
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("failure", null) + "]"))
+            .on("GET", "/backup-logs/3000", Response.json(200, backupLog("failure", "[{\"status\":\"failure\",\"result\":{\"message\":\"remote unreachable\"}}]")));
 
         var e = assertThrows(IllegalStateException.class, () -> runFast().build().run(runContext()));
 
@@ -445,8 +456,9 @@ class BackupTasksTest extends AbstractXoStubTest {
             })
             .on("POST", "/tasks/bk-1/actions/abort", request -> {
                 aborted.set(true);
-                return Response.accepted("bk-1");
-            });
+                return Response.accepted("abort-1");
+            })
+            .on("GET", "/tasks/abort-1", Response.json(200, taskJson("abort-1", "success", "null")));
 
         var task = runFast().build();
         var executor = Executors.newSingleThreadExecutor();
@@ -459,12 +471,136 @@ class BackupTasksTest extends AbstractXoStubTest {
 
             var e = assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
             assertThat(e.getCause(), instanceOf(IllegalStateException.class));
-            assertThat(e.getCause().getMessage(), containsString("interrupted"));
+            assertThat(e.getCause().getMessage(), anyOf(containsString("interrupted"), containsString("Killed")));
             assertThat(stub.requests("POST", "/tasks/bk-1/actions/abort"), hasSize(1));
             assertThat(stub.requests("POST", "/tasks/t-run/actions/abort"), hasSize(0));
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    private static final String REFUSED_ABORT = taskJson(
+        "abort-1", "failure", "{\"code\":5,\"message\":\"forbidden operation: abort\",\"data\":{\"operation\":\"abort\",\"reason\":\"this task cannot be aborted\"}}"
+    );
+
+    // runs the task on another thread until `waiting` fires, kills it, and returns the failure it ends with
+    private Throwable killWhileRunning(RunBackupJob task, CountDownLatch waiting) throws Exception {
+        return killWhileRunning(task, waiting, runContext());
+    }
+
+    private Throwable killWhileRunning(RunBackupJob task, CountDownLatch waiting, RunContext runContext) throws Exception {
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var future = executor.submit(() -> task.run(runContext));
+            assertThat(waiting.await(10, TimeUnit.SECONDS), is(true));
+
+            task.kill();
+
+            var e = assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
+            return e.getCause();
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void kill_on_the_backup_log_path_stops_the_wait_and_asks_xo_to_abort_the_run_task_found_by_its_run_job_id() throws Exception {
+        scheduleRunTask();
+        var waiting = new CountDownLatch(1);
+        stub.on("GET", "/tasks", request -> request.query().contains("runJobId")
+                ? Response.json(200, "[{\"id\":\"bk-1\",\"status\":\"pending\",\"start\":3004,\"properties\":{\"name\":\"backup run\",\"runJobId\":\"3000\"}}]")
+                : Response.json(200, "[]"))
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("pending", null) + "]"))
+            .on("GET", "/backup-logs/3000", request -> {
+                waiting.countDown();
+                return Response.json(200, backupLog("pending", null));
+            })
+            .on("POST", "/tasks/bk-1/actions/abort", Response.accepted("abort-1"))
+            .on("GET", "/tasks/abort-1", Response.json(200, REFUSED_ABORT));
+
+        var failure = killWhileRunning(runFast().build(), waiting);
+
+        assertThat(failure, instanceOf(IllegalStateException.class));
+        assertThat(failure.getMessage(), containsString("Killed"));
+        assertThat(failure.getMessage(), containsString("backup log '3000'"));
+        assertThat(stub.requests("POST", "/tasks/bk-1/actions/abort"), hasSize(1));
+        assertThat(URLDecoder.decode(stub.requests("GET", "/tasks").getLast().query(), StandardCharsets.UTF_8), containsString("filter=properties:(runJobId:3000)"));
+        assertThat(stub.requests("POST", "/tasks/3000/actions/abort"), hasSize(0));
+        assertThat(stub.requests("GET", "/tasks/abort-1"), hasSize(1));
+    }
+
+    @Test
+    void kill_on_the_backup_log_path_does_not_fail_when_no_run_task_is_found() throws Exception {
+        scheduleRunTask();
+        var waiting = new CountDownLatch(1);
+        stub.on("GET", "/tasks", Response.json(200, "[]"))
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("pending", null) + "]"))
+            .on("GET", "/backup-logs/3000", request -> {
+                waiting.countDown();
+                return Response.json(200, backupLog("pending", null));
+            });
+
+        var failure = killWhileRunning(runFast().build(), waiting);
+
+        assertThat(failure.getMessage(), containsString("Killed"));
+        assertThat(stub.requests("POST", "/tasks/3000/actions/abort"), hasSize(0));
+    }
+
+    @Test
+    void kill_while_looking_for_the_backup_run_stops_the_lookup() throws Exception {
+        scheduleRunTask();
+        var waiting = new CountDownLatch(1);
+        stub.on("GET", "/tasks", request -> {
+                waiting.countDown();
+                return Response.json(200, "[]");
+            })
+            .on("GET", "/backup-logs", Response.json(200, "[]"));
+
+        var failure = killWhileRunning(run().backupLookupTimeout(prop(Duration.ofMinutes(5))).build(), waiting);
+
+        assertThat(failure.getMessage(), containsString("Killed while looking for the backup run"));
+    }
+
+    @Test
+    void kill_while_waiting_for_the_schedule_run_task_warns_once_that_the_backup_keeps_running() throws Exception {
+        var waiting = new CountDownLatch(1);
+        stub.on("POST", RUN, Response.accepted("t-run"))
+            .on("GET", "/tasks/t-run", request -> {
+                waiting.countDown();
+                return Response.json(200, taskJson("t-run", "pending", "null"));
+            })
+            .on("POST", "/tasks/t-run/actions/abort", Response.accepted("abort-1"))
+            .on("GET", "/tasks/abort-1", Response.json(200, taskJson("abort-1", "success", "null")));
+        var logs = new CopyOnWriteArrayList<String>();
+
+        var failure = killWhileRunning(runFast().build(), waiting, runContext(logs));
+
+        assertThat(failure.getMessage(), containsString("Killed"));
+        assertThat(logs.stream().filter(log -> log.startsWith("warn: ")).toList(), hasSize(1));
+        var warning = logs.stream().filter(log -> log.startsWith("warn: ")).findFirst().orElseThrow();
+        assertThat(warning, containsString("XO does not stop a backup once it has started"));
+        assertThat(warning, containsString("keeps running on XO"));
+        assertThat(warning, containsString("GetBackupLogs (filter `scheduleId:sched-1`)"));
+        assertThat(logs.stream().anyMatch(log -> log.contains("accepted the request to abort task t-run")), is(true));
+        assertThat(logs.stream().anyMatch(log -> log.contains("Aborted") || log.contains("Connection to Xen Orchestra failed")), is(false));
+    }
+
+    @Test
+    void kill_stops_waiting_on_the_backup_task_even_when_xo_refuses_the_abort() throws Exception {
+        scheduleRunTask();
+        var waiting = new CountDownLatch(1);
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", request -> {
+                waiting.countDown();
+                return Response.json(200, backupTask("bk-1", "pending", null));
+            })
+            .on("POST", "/tasks/bk-1/actions/abort", Response.accepted("abort-1"))
+            .on("GET", "/tasks/abort-1", Response.json(200, REFUSED_ABORT));
+
+        var failure = killWhileRunning(runFast().build(), waiting);
+
+        assertThat(failure.getMessage(), containsString("Killed: stopped waiting for Xen Orchestra task 'bk-1'"));
+        assertThat(stub.requests("POST", "/tasks/bk-1/actions/abort"), hasSize(1));
     }
 
     @Test

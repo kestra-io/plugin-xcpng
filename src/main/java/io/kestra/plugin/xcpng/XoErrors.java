@@ -52,9 +52,7 @@ public final class XoErrors {
         return translate(action, e, false);
     }
 
-    /**
-     * @param filtered whether the request carried a {@code filter}: XO answers a malformed one with a bare 400 or 500
-     */
+    // XO answers a malformed `filter` with a bare 400 or 500, hence `filtered`
     public static IllegalStateException translate(String action, ApiException e, boolean filtered) {
         var code = e.getCode();
         if (code == 0) {

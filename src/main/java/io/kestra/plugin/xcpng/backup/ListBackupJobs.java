@@ -26,7 +26,7 @@ import org.apache.commons.lang3.StringUtils;
 @Schema(
     title = "List backup jobs",
     description = """
-        Lists the backup jobs defined in Xen Orchestra, of one `type` or all of them. Without `fields`, `id`, `name`, `type` and `mode` are returned. A `jobType` other than `ALL` is added to your `filter` as an XO `type` filter.
+        Lists the backup jobs defined in Xen Orchestra, of one `jobType` or all of them. Without `fields`, `id`, `name`, `type` and `mode` are returned. A `jobType` other than `ALL` is added to your `filter` as an XO `type` filter.
 
         Required XO permission: read access to the backup jobs."""
 )

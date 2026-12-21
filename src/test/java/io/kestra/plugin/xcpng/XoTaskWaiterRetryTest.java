@@ -5,10 +5,12 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -30,6 +32,17 @@ class XoTaskWaiterRetryTest extends AbstractXoStubTest {
 
         assertThat(e.getMessage(), containsString("cannot reach the server"));
         assertThat(Duration.ofNanos(System.nanoTime() - start).toSeconds(), lessThan(30L));
+    }
+
+    @Test
+    void a_failed_poll_after_a_kill_is_reported_as_killed_without_a_connection_retry_warning() {
+        var logs = new CopyOnWriteArrayList<String>();
+        var waiter = new XoTaskWaiter(client("http://127.0.0.1:1"), recordingLogger(logs), () -> true);
+
+        var e = assertThrows(IllegalStateException.class, () -> waiter.awaitEnd("t1", Duration.ofMinutes(5)));
+
+        assertThat(e.getMessage(), containsString("Killed: stopped waiting"));
+        assertThat(logs, empty());
     }
 
     @Test

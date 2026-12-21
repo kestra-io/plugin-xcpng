@@ -73,42 +73,43 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<VoidOutput
         var rTaskId = runContext.render(taskId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'taskId' is required"));
         var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(1));
 
-        var client = connect(runContext);
-        var waiter = new XoTaskWaiter(client, runContext.logger());
-        try {
-            // XO accepts an abort on a task that already ended and leaves its status unchanged
-            var current = waiter.status(rTaskId);
-            if (XoTaskWaiter.isEnded(current)) {
-                throw new IllegalStateException(
-                    "Xen Orchestra task '" + rTaskId + "' already ended as '" + current + "' before the abort request, so there is nothing to abort."
-                );
+        try (var client = connect(runContext)) {
+            var waiter = new XoTaskWaiter(client, runContext.logger());
+            try {
+                // XO accepts an abort on a task that already ended and leaves its status unchanged
+                var current = waiter.status(rTaskId);
+                if (XoTaskWaiter.isEnded(current)) {
+                    throw new IllegalStateException(
+                        "Xen Orchestra task '" + rTaskId + "' already ended as '" + current + "' before the abort request, so there is nothing to abort."
+                    );
+                }
+                client.tasks().abortTask(rTaskId, null);
+            } catch (ApiException e) {
+                if (e.getCode() == 404 || e.getCode() == 409) {
+                    throw new IllegalStateException(
+                        "Xen Orchestra task '" + rTaskId + "' cannot be aborted (HTTP " + e.getCode() + "): the id is wrong, or the task ended and was purged."
+                    );
+                }
+                throw XoErrors.translate("abort task " + rTaskId, e);
             }
-            client.tasks().abortTask(rTaskId, null);
-        } catch (ApiException e) {
-            if (e.getCode() == 404 || e.getCode() == 409) {
-                throw new IllegalStateException(
-                    "Xen Orchestra task '" + rTaskId + "' cannot be aborted (HTTP " + e.getCode() + "): the id is wrong, or the task ended and was purged."
-                );
-            }
-            throw XoErrors.translate("abort task " + rTaskId, e);
-        }
-        runContext.logger().info("Abort requested for Xen Orchestra task {}", rTaskId);
+            runContext.logger().info("Abort requested for Xen Orchestra task {}", rTaskId);
 
-        XoTaskResult result;
-        try {
-            result = waiter.awaitEnd(rTaskId, rTimeout);
-        } catch (XoTaskWaiter.TimeoutException e) {
-            throw new IllegalStateException(
-                "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it is still running after " + rTimeout
-                    + ": XO did not honor the abort, or did not finish in time. Check the task in Xen Orchestra, or use WaitForTask to keep waiting."
-            );
+            XoTaskResult result;
+            try {
+                result = waiter.awaitEnd(rTaskId, rTimeout);
+            } catch (XoTaskWaiter.TimeoutException e) {
+                throw new IllegalStateException(
+                    "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it is still running after " + rTimeout
+                        + ": XO did not honor the abort, or did not finish in time. Check the task in Xen Orchestra, or use WaitForTask to keep waiting."
+                );
+            }
+            if (!"interrupted".equals(result.status())) {
+                throw new IllegalStateException(
+                    "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it ended as '" + result.status()
+                        + "': XO did not honor the abort (it ignores it on some REST API actions), or the task finished before the abort took effect."
+                );
+            }
+            return null;
         }
-        if (!"interrupted".equals(result.status())) {
-            throw new IllegalStateException(
-                "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it ended as '" + result.status()
-                    + "': XO did not honor the abort (it ignores it on some REST API actions), or the task finished before the abort took effect."
-            );
-        }
-        return null;
     }
 }

@@ -88,43 +88,44 @@ public class GetVm extends AbstractXoTask implements RunnableTask<GetVm.Output> 
         var rVmId = runContext.render(vmId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'vmId' is required"));
         var rWaitForIp = runContext.render(waitForIp).as(Duration.class).orElse(null);
 
-        var client = connect(runContext);
-        var mapper = client.apiClient().getObjectMapper().copy().setSerializationInclusion(JsonInclude.Include.NON_NULL);
-        var deadline = rWaitForIp == null ? 0L : System.nanoTime() + rWaitForIp.toNanos();
+        try (var client = connect(runContext)) {
+            var mapper = client.apiClient().getObjectMapper().copy().setSerializationInclusion(JsonInclude.Include.NON_NULL);
+            var deadline = rWaitForIp == null ? 0L : System.nanoTime() + rWaitForIp.toNanos();
 
-        Map<String, Object> vm;
-        Map<String, Object> addresses;
-        while (true) {
-            var model = XoErrors.call("get VM " + rVmId, () -> client.vms().getVm(rVmId));
-            vm = mapper.convertValue(model, MAP);
-            vm.replaceAll((key, value) -> XoItems.integral(value));
-            addresses = vm.get("addresses") instanceof Map<?, ?> found ? mapper.convertValue(found, MAP) : Map.of();
+            Map<String, Object> vm;
+            Map<String, Object> addresses;
+            while (true) {
+                var model = XoErrors.call("get VM " + rVmId, () -> client.vms().getVm(rVmId));
+                vm = mapper.convertValue(model, MAP);
+                vm.replaceAll((key, value) -> XoItems.integral(value));
+                addresses = vm.get("addresses") instanceof Map<?, ?> found ? mapper.convertValue(found, MAP) : Map.of();
 
-            if (rWaitForIp == null || !addresses.isEmpty()) {
-                break;
+                if (rWaitForIp == null || !addresses.isEmpty()) {
+                    break;
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw new IllegalStateException(
+                        "VM " + rVmId + " reported no IP address within " + rWaitForIp
+                            + ". Check that the guest tools (xe-guest-utilities) are installed and running in the VM, and that it has a network."
+                    );
+                }
+                runContext.logger().debug("VM {} has no IP address yet", rVmId);
+                Thread.sleep(IP_POLL_INTERVAL.toMillis());
             }
-            if (System.nanoTime() >= deadline) {
-                throw new IllegalStateException(
-                    "VM " + rVmId + " reported no IP address within " + rWaitForIp
-                        + ". Check that the guest tools (xe-guest-utilities) are installed and running in the VM, and that it has a network."
-                );
-            }
-            runContext.logger().debug("VM {} has no IP address yet", rVmId);
-            Thread.sleep(IP_POLL_INTERVAL.toMillis());
+
+            var trimmed = new LinkedHashMap<String, Object>();
+            vm.forEach((key, value) -> {
+                if (KEPT_FIELDS.contains(key)) {
+                    trimmed.put(key, value);
+                }
+            });
+
+            return Output.builder()
+                .vm(trimmed)
+                .addresses(addresses)
+                .powerState((String) vm.get("power_state"))
+                .build();
         }
-
-        var trimmed = new LinkedHashMap<String, Object>();
-        vm.forEach((key, value) -> {
-            if (KEPT_FIELDS.contains(key)) {
-                trimmed.put(key, value);
-            }
-        });
-
-        return Output.builder()
-            .vm(trimmed)
-            .addresses(addresses)
-            .powerState((String) vm.get("power_state"))
-            .build();
     }
 
     @Builder
