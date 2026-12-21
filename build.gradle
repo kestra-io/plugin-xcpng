@@ -21,7 +21,7 @@ repositories {
     }
 }
 
-final targetJavaVersion = JavaVersion.VERSION_21
+final targetJavaVersion = JavaVersion.VERSION_25
 
 java {
     sourceCompatibility = targetJavaVersion
@@ -49,6 +49,16 @@ dependencies {
     annotationProcessor group: "io.kestra", name: "processor", version: kestraVersion
     compileOnly group: "io.kestra", name: "core", version: kestraVersion
     compileOnly group: "io.kestra", name: "script", version: kestraVersion
+
+    // Xen Orchestra generated SDK and the transitive dependencies it declares as provided/runtime
+    implementation("tech.vates:xenorchestra-generated-sdk:0.1.0") {
+        // Jackson is provided by Kestra core; bundling a second copy in the shadow jar would clash
+        exclude group: "com.fasterxml.jackson.core"
+        exclude group: "com.fasterxml.jackson.datatype"
+    }
+    implementation "org.openapitools:jackson-databind-nullable:0.2.12"
+    implementation "com.google.code.findbugs:jsr305:3.0.2"
+    compileOnly "jakarta.annotation:jakarta.annotation-api:1.3.5"
 }
 
 
