@@ -20,6 +20,8 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import tech.vates.xenorchestra.client.ApiClient;
 
+import org.slf4j.Logger;
+
 import java.time.Duration;
 import java.util.Map;
 
@@ -39,7 +41,7 @@ import java.util.Map;
         `backupTaskId` or `backupLogId` identify the backup, and `status` is the backup status.
 
         With `waitForCompletion: false`, only the schedule run task id is returned and its status is `pending`: it says nothing about the backup. Read the outcome later with `GetBackupLogs` \
-        because `WaitForTask` on that `taskId` only waits for the schedule run task. To get this run's log, filter on `scheduleId:<id>` and on a `start` not before the moment you started it, for example `start:>={{ execution.startDate | timestampMilli }}`: this keeps only the runs started by this execution, provided no other run of the schedule overlaps it. \
+        because `WaitForTask` on that `taskId` only waits for the schedule run task. To get this run's log, filter on `scheduleId:<id>` and on a `start` not before the moment you started it, for example `start:>={{ outputs.<task>.runStart }}`: `runStart` is XO's own start time of this run, so there is no clock skew between Kestra and XO. This keeps only the runs started by this one, provided no other run of the schedule overlaps it. \
         Backups often take longer than other actions, so `waitTimeout` defaults to 2 hours. Killing the Kestra task asks XO to abort the backup.
 
         Required XO permission: the right to run the backup job and its schedule."""
@@ -99,7 +101,7 @@ import java.util.Map;
                     type: io.kestra.plugin.xcpng.backup.GetBackupLogs
                     url: https://xo.example.org
                     token: "{{ secret('XO_TOKEN') }}"
-                    filter: "scheduleId:3d7a0a1e-8a43-4a63-b1d3-5b8e3f0a9c11 start:>={{ execution.startDate | timestampMilli }}"
+                    filter: "scheduleId:3d7a0a1e-8a43-4a63-b1d3-5b8e3f0a9c11 start:>={{ outputs.backup.runStart }}"
                     fields:
                       - id
                       - status
@@ -151,25 +153,25 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
         // the SDK's runSchedule would drop the Location fallback for the task id
         var taskId = XoActions.postForTaskId(client, "run schedule " + rScheduleId, "/schedules/" + ApiClient.urlEncode(rScheduleId) + "/actions/run", null);
         var action = await(runContext, client, taskId);
-        if (!rWait) {
-            return Output.builder().taskId(action.taskId()).status(action.status()).build();
-        }
 
-        // XO's own clock, since the backup task is dated by XO
-        var runStart = XoErrors.call("get task " + taskId, () -> XoActions.getObject(client, "/tasks/" + ApiClient.urlEncode(taskId)))
-            .get("start") instanceof Number start ? start.doubleValue() : (double) postedAt - 5000;
+        // XO's own clock: the backup task and log are dated by XO, and a Kestra clock ahead of it would hide them
+        var xoRunStart = readRunStart(client, taskId, logger);
+        if (!rWait) {
+            return Output.builder().taskId(action.taskId()).status(action.status()).runStart(xoRunStart).build();
+        }
+        var runStart = xoRunStart != null ? (double) xoRunStart : (double) postedAt - 5000;
 
         var lookupDeadline = Math.min(System.nanoTime() + rLookup.toNanos(), deadline);
         while (true) {
             var backupTask = XoErrors.call("find the backup run of schedule " + rScheduleId, () -> BackupRuns.findTask(client, rScheduleId, runStart));
             if (backupTask.isPresent()) {
                 logger.info("Backup run task {} found for schedule {}", backupTask.get(), rScheduleId);
-                return waitForBackupTask(runContext, client, action.taskId(), backupTask.get(), rScheduleId, remaining(deadline));
+                return waitForBackupTask(runContext, client, action.taskId(), backupTask.get(), rScheduleId, remaining(deadline), xoRunStart);
             }
             var backupLog = XoErrors.call("find the backup log of schedule " + rScheduleId, () -> BackupRuns.findLog(client, rScheduleId, runStart));
             if (backupLog.isPresent()) {
                 logger.info("No backup run task found, using backup log {} of schedule {}", backupLog.get().get("id"), rScheduleId);
-                return waitForBackupLog(client, action.taskId(), backupLog.get(), rScheduleId, deadline);
+                return waitForBackupLog(client, action.taskId(), backupLog.get(), rScheduleId, deadline, xoRunStart);
             }
             if (System.nanoTime() >= lookupDeadline) {
                 throw new IllegalStateException(
@@ -181,16 +183,16 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
         }
     }
 
-    private Output waitForBackupTask(RunContext runContext, XoClient client, String actionTaskId, String backupTaskId, String rScheduleId, Duration remaining) throws Exception {
+    private Output waitForBackupTask(RunContext runContext, XoClient client, String actionTaskId, String backupTaskId, String rScheduleId, Duration remaining, Long runStart) throws Exception {
         var ended = awaitEnded(runContext, client, backupTaskId, remaining);
         if (!"success".equals(ended.status())) {
             var task = XoErrors.call("get task " + backupTaskId, () -> XoActions.getObject(client, "/tasks/" + ApiClient.urlEncode(backupTaskId)));
             throw backupFailed("backup run task '" + backupTaskId + "'", rScheduleId, ended.status(), BackupRuns.failureMessage(task).orElse(null));
         }
-        return Output.builder().taskId(actionTaskId).status(ended.status()).backupTaskId(backupTaskId).build();
+        return Output.builder().taskId(actionTaskId).status(ended.status()).runStart(runStart).backupTaskId(backupTaskId).build();
     }
 
-    private Output waitForBackupLog(XoClient client, String actionTaskId, Map<String, Object> log, String rScheduleId, long deadline) throws Exception {
+    private Output waitForBackupLog(XoClient client, String actionTaskId, Map<String, Object> log, String rScheduleId, long deadline, Long runStart) throws Exception {
         var logId = String.valueOf(log.get("id"));
         var current = log;
         while ("pending".equals(current.get("status"))) {
@@ -204,7 +206,17 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
         if (!"success".equals(status)) {
             throw backupFailed("backup log '" + logId + "'", rScheduleId, status, BackupRuns.failureMessage(current).orElse(null));
         }
-        return Output.builder().taskId(actionTaskId).status(status).backupLogId(logId).build();
+        return Output.builder().taskId(actionTaskId).status(status).runStart(runStart).backupLogId(logId).build();
+    }
+
+    private static Long readRunStart(XoClient client, String taskId, Logger logger) {
+        try {
+            var task = XoActions.getObject(client, "/tasks/" + ApiClient.urlEncode(taskId) + "?fields=start");
+            return task.get("start") instanceof Number start ? start.longValue() : null;
+        } catch (Exception e) {
+            logger.warn("Cannot read the XO start time of task {} ({}): `runStart` is left empty", taskId, e.getMessage());
+            return null;
+        }
     }
 
     private static IllegalStateException backupFailed(String what, String rScheduleId, String status, String message) {
@@ -227,6 +239,12 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
             description = "Id of the XO `backup run` task that did the backup. Empty when `waitForCompletion` is `false`, or when the outcome was read from the backup log."
         )
         private final String backupTaskId;
+
+        @Schema(
+            title = "Run start on XO",
+            description = "XO's start time of the schedule run, in epoch milliseconds, on XO's clock. Use it to select this run's backup log, for example `start:>={{ outputs.<task>.runStart }}` in a `GetBackupLogs` filter. Empty when XO's task could not be read."
+        )
+        private final Long runStart;
 
         @Schema(
             title = "Backup log id",

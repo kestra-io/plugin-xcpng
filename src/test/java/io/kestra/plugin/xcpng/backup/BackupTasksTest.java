@@ -381,16 +381,40 @@ class BackupTasksTest extends AbstractXoStubTest {
     }
 
     @Test
-    void run_backup_job_returns_only_the_schedule_task_when_not_waiting() throws Exception {
-        stub.on("POST", RUN, Response.accepted("t-run"));
+    void run_backup_job_returns_only_the_schedule_task_and_its_xo_start_when_not_waiting() throws Exception {
+        stub.on("POST", RUN, Response.accepted("t-run"))
+            .on("GET", "/tasks/t-run", Response.json(200, "{\"start\":1797855973888}"));
 
         var output = run().waitForCompletion(prop(false)).build().run(runContext());
 
         assertThat(output.getTaskId(), is("t-run"));
         assertThat(output.getStatus(), is("pending"));
+        assertThat(output.getRunStart(), is(1797855973888L));
         assertThat(output.getBackupTaskId(), nullValue());
         assertThat(stub.requests("GET", "/tasks"), hasSize(0));
-        assertThat(stub.requests("GET", "/tasks/t-run"), hasSize(0));
+        assertThat(queryOf("GET", "/tasks/t-run"), containsString("fields=start"));
+    }
+
+    @Test
+    void run_backup_job_sets_the_xo_start_when_waiting_too() throws Exception {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "success", null)));
+
+        assertThat(runFast().build().run(runContext()).getRunStart(), is(1000L));
+    }
+
+    @Test
+    void run_backup_job_leaves_the_run_start_empty_instead_of_failing_when_the_task_cannot_be_read() throws Exception {
+        stub.on("POST", RUN, Response.accepted("t-run"))
+            .on("GET", "/tasks/t-run", Response.json(500, "{\"error\":\"boom\"}"));
+
+        var output = run().waitForCompletion(prop(false)).build().run(runContext());
+
+        assertThat(output.getRunStart(), nullValue());
+        assertThat(output.getTaskId(), is("t-run"));
+        assertThat(output.getStatus(), is("pending"));
+        assertThat(stub.requests("GET", "/tasks/t-run"), hasSize(1));
     }
 
     @Test
