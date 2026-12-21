@@ -118,17 +118,6 @@ class BackupTasksTest extends AbstractXoStubTest {
         assertThat(query, containsString("backup-repository=repo-2"));
     }
 
-    @Test
-    void list_backup_archives_without_repository_sends_no_repository_filter() throws Exception {
-        stub.on("GET", "/backup-archives", Response.json(200, "[]"));
-
-        var output = ListBackupArchives.builder().id(id()).type(ListBackupArchives.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .build().run(runContext());
-
-        assertThat(output.getSize(), is(0));
-        assertThat(queryOf("GET", "/backup-archives"), not(containsString("backup-repository")));
-    }
-
     private GetBackupLogs.GetBackupLogsBuilder<?, ?> logs() {
         return GetBackupLogs.builder().id(id()).type(GetBackupLogs.class.getName()).url(prop(stub.url())).token(prop(TOKEN));
     }
@@ -202,56 +191,206 @@ class BackupTasksTest extends AbstractXoStubTest {
         assertThat(e.getMessage(), containsString("empty response"));
     }
 
+    private static final String BACKUP_TASK_PROPERTIES = "\"properties\":{\"name\":\"backup run\",\"scheduleId\":\"sched-1\",\"jobId\":\"job-1\"}";
+
+    private static String backupTaskListItem(String id, long start) {
+        return "{\"id\":\"" + id + "\",\"status\":\"pending\",\"start\":" + start + "," + BACKUP_TASK_PROPERTIES + "}";
+    }
+
+    private static String backupTask(String id, String status, String nested) {
+        return "{\"id\":\"" + id + "\",\"status\":\"" + status + "\",\"start\":2000," + BACKUP_TASK_PROPERTIES + (nested == null ? "" : ",\"tasks\":" + nested) + "}";
+    }
+
+    /** The schedule run task XO answers: it ends `success` at once, as on a real XO, whatever the backup does. */
+    private void scheduleRunTask() {
+        stub.on("POST", RUN, Response.accepted("t-run"))
+            .on("GET", "/tasks/t-run", Response.json(200, "{\"id\":\"t-run\",\"status\":\"success\",\"start\":1000,\"result\":null}"));
+    }
+
+    private RunBackupJob.RunBackupJobBuilder<?, ?> runFast() {
+        return run().backupLookupTimeout(prop(Duration.ofSeconds(1)));
+    }
+
     @Test
-    void run_backup_job_waits_for_the_xo_task() throws Exception {
-        stub.on("POST", RUN, Response.accepted("t-backup"))
-            .on("GET", "/tasks/t-backup", Response.json(200, taskJson("t-backup", "success", "null")));
+    void run_backup_job_waits_for_the_backup_run_task_not_the_schedule_task() throws Exception {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "success", null)));
 
-        var output = run().build().run(runContext());
+        var output = runFast().build().run(runContext());
 
-        assertThat(output.getTaskId(), is("t-backup"));
+        assertThat(output.getTaskId(), is("t-run"));
+        assertThat(output.getBackupTaskId(), is("bk-1"));
+        assertThat(output.getBackupLogId(), nullValue());
         assertThat(output.getStatus(), is("success"));
-        assertThat(stub.requests("GET", "/tasks/t-backup").getFirst().query(), containsString("wait=true"));
+        assertThat(queryOf("GET", "/tasks"), containsString("filter=properties:(scheduleId:sched-1)"));
+        assertThat(stub.requests("GET", "/tasks/bk-1").getFirst().query(), containsString("wait=true"));
     }
 
     @Test
-    void run_backup_job_falls_back_to_the_location_header() throws Exception {
-        stub.on("POST", RUN, new Response(202, "", Map.of("Location", "/rest/v0/tasks/t-loc")))
-            .on("GET", "/tasks/t-loc", Response.json(200, taskJson("t-loc", "success", "null")));
+    void run_backup_job_picks_the_earliest_matching_backup_task_after_the_run() throws Exception {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + String.join(",",
+            backupTaskListItem("old", 500),
+            backupTaskListItem("later", 3000),
+            backupTaskListItem("mine", 2000),
+            "{\"id\":\"other-schedule\",\"status\":\"pending\",\"start\":1500,\"properties\":{\"name\":\"backup run\",\"scheduleId\":\"sched-2\"}}",
+            "{\"id\":\"other-name\",\"status\":\"pending\",\"start\":1500,\"properties\":{\"name\":\"API call\",\"scheduleId\":\"sched-1\"}}"
+        ) + "]"))
+            .on("GET", "/tasks/mine", Response.json(200, backupTask("mine", "success", null)));
 
-        assertThat(run().build().run(runContext()).getTaskId(), is("t-loc"));
+        assertThat(runFast().build().run(runContext()).getBackupTaskId(), is("mine"));
     }
 
     @Test
-    void run_backup_job_fails_with_the_xo_error_message() {
-        stub.on("POST", RUN, Response.accepted("t-backup"))
-            .on("GET", "/tasks/t-backup", Response.json(200, taskJson("t-backup", "failure", "{\"message\":\"remote unreachable\"}")));
+    void run_backup_job_fails_with_the_nested_message_when_the_backup_task_fails() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask(
+                "bk-1", "failure", "[{\"status\":\"failure\",\"tasks\":[{\"status\":\"failure\",\"result\":{\"message\":\"no XAPI associated to 0000\",\"name\":\"Error\"}}]}]"
+            )));
 
-        var e = assertThrows(IllegalStateException.class, () -> run().build().run(runContext()));
+        var e = assertThrows(IllegalStateException.class, () -> runFast().build().run(runContext()));
 
-        assertThat(e.getMessage(), containsString("'t-backup'"));
+        assertThat(e.getMessage(), containsString("The backup of schedule sched-1 failed"));
+        assertThat(e.getMessage(), containsString("backup run task 'bk-1' ended with status 'failure'"));
+        assertThat(e.getMessage(), containsString("no XAPI associated to 0000"));
+    }
+
+    @Test
+    void run_backup_job_says_so_when_the_failed_backup_has_no_message() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "failure", null)));
+
+        var e = assertThrows(IllegalStateException.class, () -> runFast().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("no error message reported by XO"));
+    }
+
+    @Test
+    void run_backup_job_retries_the_task_list_without_filter_when_xo_rejects_it() throws Exception {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", request -> request.query().contains("filter")
+                ? Response.json(400, "{\"error\":\"parse error\"}")
+                : Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "success", null)));
+
+        assertThat(runFast().build().run(runContext()).getBackupTaskId(), is("bk-1"));
+        assertThat(stub.requests("GET", "/tasks"), hasSize(2));
+    }
+
+    private static String backupLog(String status, String tasks) {
+        return "{\"id\":\"3000\",\"jobId\":\"job-1\",\"scheduleId\":\"sched-1\",\"status\":\"" + status + "\",\"start\":3000" + (tasks == null ? "" : ",\"tasks\":" + tasks) + "}";
+    }
+
+    @Test
+    void run_backup_job_falls_back_to_the_backup_log_when_there_is_no_backup_task() throws Exception {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[]"))
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("success", null) + ",{\"id\":\"1\",\"scheduleId\":\"sched-1\",\"status\":\"failure\",\"start\":10}]"));
+
+        var output = runFast().build().run(runContext());
+
+        assertThat(output.getBackupLogId(), is("3000"));
+        assertThat(output.getBackupTaskId(), nullValue());
+        assertThat(output.getStatus(), is("success"));
+        assertThat(queryOf("GET", "/backup-logs"), containsString("filter=scheduleId:sched-1"));
+    }
+
+    @Test
+    void run_backup_job_fails_from_the_backup_log_with_the_task_message() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[]"))
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("failure", "[{\"status\":\"failure\",\"result\":{\"message\":\"remote unreachable\"}}]") + "]"));
+
+        var e = assertThrows(IllegalStateException.class, () -> runFast().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("backup log '3000' ended with status 'failure'"));
         assertThat(e.getMessage(), containsString("remote unreachable"));
     }
 
     @Test
-    void run_backup_job_times_out_and_leaves_the_xo_task_running() {
-        stub.on("POST", RUN, Response.accepted("t-backup"))
-            .on("GET", "/tasks/t-backup", Response.json(200, taskJson("t-backup", "pending", "null")));
+    void run_backup_job_waits_for_a_pending_backup_log() throws Exception {
+        scheduleRunTask();
+        var polls = new java.util.concurrent.atomic.AtomicInteger();
+        stub.on("GET", "/tasks", Response.json(200, "[]"))
+            .on("GET", "/backup-logs", Response.json(200, "[" + backupLog("pending", null) + "]"))
+            .on("GET", "/backup-logs/3000", request -> Response.json(200, backupLog(polls.incrementAndGet() < 2 ? "pending" : "success", null)));
 
-        var e = assertThrows(IllegalStateException.class, () -> run().waitTimeout(prop(Duration.ofSeconds(1))).build().run(runContext()));
+        var output = runFast().build().run(runContext());
 
-        assertThat(e.getMessage(), containsString("Timed out"));
-        assertThat(stub.requests("POST", "/tasks/t-backup/actions/abort"), hasSize(0));
+        assertThat(output.getStatus(), is("success"));
+        assertThat(polls.get(), is(2));
     }
 
     @Test
-    void run_backup_job_returns_immediately_when_not_waiting() throws Exception {
-        stub.on("POST", RUN, Response.accepted("t-backup"));
+    void run_backup_job_fails_clearly_when_neither_a_backup_task_nor_a_log_appears() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[]")).on("GET", "/backup-logs", Response.json(200, "[]"));
+
+        var e = assertThrows(IllegalStateException.class, () -> runFast().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("no backup run task or backup log"));
+        assertThat(e.getMessage(), containsString("scheduleId:sched-1"));
+    }
+
+    @Test
+    void run_backup_job_ignores_a_backup_log_older_than_the_run() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[]"))
+            .on("GET", "/backup-logs", Response.json(200, "[{\"id\":\"1\",\"scheduleId\":\"sched-1\",\"status\":\"success\",\"start\":10}]"));
+
+        var e = assertThrows(IllegalStateException.class, () -> runFast().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("no backup run task or backup log"));
+    }
+
+    @Test
+    void run_backup_job_falls_back_to_the_location_header() throws Exception {
+        stub.on("POST", RUN, new Response(202, "", Map.of("Location", "/rest/v0/tasks/t-run")))
+            .on("GET", "/tasks/t-run", Response.json(200, "{\"id\":\"t-run\",\"status\":\"success\",\"start\":1000}"))
+            .on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "success", null)));
+
+        assertThat(runFast().build().run(runContext()).getTaskId(), is("t-run"));
+    }
+
+    @Test
+    void run_backup_job_fails_with_the_xo_error_message_when_the_schedule_task_fails() {
+        stub.on("POST", RUN, Response.accepted("t-run"))
+            .on("GET", "/tasks/t-run", Response.json(200, taskJson("t-run", "failure", "{\"message\":\"cannot start\"}")));
+
+        var e = assertThrows(IllegalStateException.class, () -> run().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("'t-run'"));
+        assertThat(e.getMessage(), containsString("cannot start"));
+        assertThat(stub.requests("GET", "/tasks"), hasSize(0));
+    }
+
+    @Test
+    void run_backup_job_times_out_on_the_backup_task_and_leaves_it_running() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "pending", null)));
+
+        var e = assertThrows(IllegalStateException.class, () -> runFast().waitTimeout(prop(Duration.ofSeconds(2))).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("Timed out"));
+        assertThat(stub.requests("POST", "/tasks/bk-1/actions/abort"), hasSize(0));
+    }
+
+    @Test
+    void run_backup_job_returns_only_the_schedule_task_when_not_waiting() throws Exception {
+        stub.on("POST", RUN, Response.accepted("t-run"));
 
         var output = run().waitForCompletion(prop(false)).build().run(runContext());
 
+        assertThat(output.getTaskId(), is("t-run"));
         assertThat(output.getStatus(), is("pending"));
-        assertThat(stub.requests("GET", "/tasks/t-backup"), hasSize(0));
+        assertThat(output.getBackupTaskId(), nullValue());
+        assertThat(stub.requests("GET", "/tasks"), hasSize(0));
+        assertThat(stub.requests("GET", "/tasks/t-run"), hasSize(0));
     }
 
     @Test
@@ -272,32 +411,61 @@ class BackupTasksTest extends AbstractXoStubTest {
 
     @Test
     void kill_aborts_the_running_backup_task() throws Exception {
+        scheduleRunTask();
         var aborted = new AtomicBoolean();
         var waiting = new CountDownLatch(1);
-        stub.on("POST", RUN, Response.accepted("t-backup"))
-            .on("GET", "/tasks/t-backup", request -> {
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", request -> {
                 waiting.countDown();
-                return Response.json(200, taskJson("t-backup", aborted.get() ? "interrupted" : "pending", "null"));
+                return Response.json(200, backupTask("bk-1", aborted.get() ? "interrupted" : "pending", null));
             })
-            .on("POST", "/tasks/t-backup/actions/abort", request -> {
+            .on("POST", "/tasks/bk-1/actions/abort", request -> {
                 aborted.set(true);
-                return Response.accepted("t-backup");
+                return Response.accepted("bk-1");
             });
 
-        var task = run().build();
+        var task = runFast().build();
         var executor = Executors.newSingleThreadExecutor();
         try {
             var future = executor.submit(() -> task.run(runContext()));
             assertThat(waiting.await(10, TimeUnit.SECONDS), is(true));
 
             task.kill();
+            task.kill();
 
             var e = assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
             assertThat(e.getCause(), instanceOf(IllegalStateException.class));
             assertThat(e.getCause().getMessage(), containsString("interrupted"));
-            assertThat(stub.requests("POST", "/tasks/t-backup/actions/abort"), hasSize(1));
+            assertThat(stub.requests("POST", "/tasks/bk-1/actions/abort"), hasSize(1));
+            assertThat(stub.requests("POST", "/tasks/t-run/actions/abort"), hasSize(0));
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void list_backup_archives_without_repository_lists_every_repository() throws Exception {
+        stub.on("GET", "/backup-repositories", Response.json(200, "[{\"id\":\"repo-1\"},{\"id\":\"repo-2\"}]"))
+            .on("GET", "/backup-archives", Response.json(200, "[{\"id\":\"a\",\"backupRepository\":\"repo-2\"}]"));
+
+        var output = ListBackupArchives.builder().id(id()).type(ListBackupArchives.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .build().run(runContext());
+
+        assertThat(output.getSize(), is(1));
+        var query = queryOf("GET", "/backup-archives");
+        assertThat(query, containsString("backup-repository=repo-1"));
+        assertThat(query, containsString("backup-repository=repo-2"));
+        assertThat(queryOf("GET", "/backup-repositories"), containsString("fields=id"));
+    }
+
+    @Test
+    void list_backup_archives_without_any_repository_is_empty_and_calls_no_archive_endpoint() throws Exception {
+        stub.on("GET", "/backup-repositories", Response.json(200, "[]"));
+
+        var output = ListBackupArchives.builder().id(id()).type(ListBackupArchives.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .build().run(runContext());
+
+        assertThat(output.getSize(), is(0));
+        assertThat(stub.requests("GET", "/backup-archives"), hasSize(0));
     }
 }

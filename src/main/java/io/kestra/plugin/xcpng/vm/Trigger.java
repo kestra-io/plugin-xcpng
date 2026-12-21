@@ -229,7 +229,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var client = XoClientFactory.create(XoConnection.of(runContext, this));
         // raw JSON: the typed SDK Vm model drops the fields it does not define, so a change to one would go unseen
         var items = XoItems.toItems(
-            XoErrors.call("list VMs", StringUtils.isNotBlank(rFilter), () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
+            XoErrors.call("list /vms", StringUtils.isNotBlank(rFilter), () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
             client.apiClient().getObjectMapper()
         );
         var current = watchedVms(items, requested, namePattern, logger);

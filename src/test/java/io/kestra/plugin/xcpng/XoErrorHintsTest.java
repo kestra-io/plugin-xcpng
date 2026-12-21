@@ -115,6 +115,48 @@ class XoErrorHintsTest extends AbstractXoStubTest {
         assertThat(e.getMessage(), not(containsString("`filter`")));
     }
 
+    @Test
+    void a_scalar_list_property_error_carries_no_jackson_cause() {
+        var e = assertThrows(IllegalArgumentException.class, () -> listVms().fields(scalar("id,name")).build().run(runContext()));
+
+        assertThat(e.getCause(), org.hamcrest.Matchers.nullValue());
+        assertThat(e.getMessage(), not(containsString("Jackson")));
+    }
+
+    @Test
+    void scalar_vdis_get_the_clear_list_message() {
+        var e = assertThrows(IllegalArgumentException.class, () -> io.kestra.plugin.xcpng.vm.CreateVm.builder().id(id()).type(io.kestra.plugin.xcpng.vm.CreateVm.class.getName())
+            .url(prop(stub.url())).token(prop(TOKEN)).poolId(prop("pool-1")).template(prop("11111111-1111-4111-8111-111111111111")).vdis(scalar("size")).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("`vdis` must be a list"));
+    }
+
+    @Test
+    void list_errors_name_the_collection() {
+        stub.on("GET", "/vms", Response.json(403, "{\"error\":\"no\"}"))
+            .on("GET", "/backup-logs", Response.json(403, "{\"error\":\"no\"}"))
+            .on("GET", "/backup-jobs", Response.json(403, "{\"error\":\"no\"}"))
+            .on("GET", "/vm-templates", Response.json(403, "{\"error\":\"no\"}"))
+            .on("GET", "/vm-snapshots", Response.json(403, "{\"error\":\"no\"}"));
+
+        assertThat(assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext())).getMessage(), containsString("call 'list /vms' failed"));
+        assertThat(assertThrows(IllegalStateException.class, () -> io.kestra.plugin.xcpng.backup.GetBackupLogs.builder().id(id()).type("x").url(prop(stub.url())).token(prop(TOKEN)).build().run(runContext())).getMessage(), containsString("call 'list /backup-logs' failed"));
+        assertThat(assertThrows(IllegalStateException.class, () -> io.kestra.plugin.xcpng.backup.ListBackupJobs.builder().id(id()).type("x").url(prop(stub.url())).token(prop(TOKEN)).build().run(runContext())).getMessage(), containsString("call 'list /backup-jobs' failed"));
+        assertThat(assertThrows(IllegalStateException.class, () -> io.kestra.plugin.xcpng.template.ListTemplates.builder().id(id()).type("x").url(prop(stub.url())).token(prop(TOKEN)).build().run(runContext())).getMessage(), containsString("call 'list /vm-templates' failed"));
+        assertThat(assertThrows(IllegalStateException.class, () -> io.kestra.plugin.xcpng.snapshot.ListVmSnapshots.builder().id(id()).type("x").url(prop(stub.url())).token(prop(TOKEN)).build().run(runContext())).getMessage(), containsString("call 'list /vm-snapshots' failed"));
+    }
+
+    @Test
+    void the_trigger_names_the_collection_in_its_errors() {
+        stub.on("GET", "/vms", Response.json(403, "{\"error\":\"no\"}"));
+        var trigger = Trigger.builder().id(id()).type(Trigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).build();
+        var mock = io.kestra.core.utils.TestsUtils.mockTrigger(runContextFactory, trigger);
+
+        var e = assertThrows(IllegalStateException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
+
+        assertThat(e.getMessage(), containsString("call 'list /vms' failed"));
+    }
+
     private static final Pattern EXAMPLE = Pattern.compile("code = \"\"\"\\n(.*?)\"\"\"", Pattern.DOTALL);
     private static final Set<String> LIST_PROPERTIES = Set.of("fields", "backupRepository", "addTags", "removeTags", "eventType", "tags", "vdis", "vifs");
 

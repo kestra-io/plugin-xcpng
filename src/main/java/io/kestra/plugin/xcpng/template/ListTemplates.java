@@ -21,7 +21,7 @@ import tech.vates.xenorchestra.client.ApiException;
 @Schema(
     title = "List VM templates",
     description = """
-        Lists the VM templates. Without `fields`, `id`, `name_label`, `name_description` and `isDefaultTemplate` are returned.
+        Lists the VM templates. Without `fields`, `id`, `uuid`, `name_label`, `name_description` and `isDefaultTemplate` are returned. Pass the `uuid` to `CreateVm` as `template`: the `id` of a built-in template is `<poolId>-<uuid>` and `CreateVm` resolves it to the `uuid`.
 
         Required XO permission: read access to the templates."""
 )
@@ -46,8 +46,13 @@ import tech.vates.xenorchestra.client.ApiException;
 )
 public class ListTemplates extends AbstractXoList {
     @Override
+    protected String collectionPath() {
+        return "/vm-templates";
+    }
+
+    @Override
     protected String defaultFields() {
-        return "id,name_label,name_description,isDefaultTemplate";
+        return "id,uuid,name_label,name_description,isDefaultTemplate";
     }
 
     @Override

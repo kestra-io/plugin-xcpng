@@ -8,6 +8,9 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoAsyncTask;
 import io.kestra.plugin.xcpng.XoActions;
+import io.kestra.plugin.xcpng.XoClient;
+import io.kestra.plugin.xcpng.XoErrors;
+import io.kestra.plugin.xcpng.XoLists;
 import io.kestra.plugin.xcpng.XoStrictConversion;
 import io.kestra.plugin.xcpng.XoTaskOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -25,6 +28,7 @@ import tech.vates.xenorchestra.client.model.UnbrandCreateVmBodyVifsInner;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @SuperBuilder
 @ToString
@@ -83,12 +87,14 @@ import java.util.Map;
     }
 )
 public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<CreateVm.Output> {
+    private static final Pattern UUID = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
     @Schema(title = "Pool id", description = "Id of the pool where the VM is created.")
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> poolId;
 
-    @Schema(title = "Template", description = "Id of the VM template to create the VM from.")
+    @Schema(title = "Template", description = "The `uuid` of the VM template to create the VM from, as returned by `ListTemplates`. An `id` of the form `<poolId>-<uuid>` (built-in templates) is accepted too: it is resolved to its `uuid` first.")
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> template;
@@ -154,8 +160,9 @@ public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<Create
     public Output run(RunContext runContext) throws Exception {
         var rPoolId = runContext.render(poolId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'poolId' is required"));
 
+        var rTemplate = runContext.render(template).as(String.class).orElseThrow(() -> new IllegalArgumentException("'template' is required"));
+
         var body = new UnbrandCreateVmBody()
-            .template(runContext.render(template).as(String.class).orElseThrow(() -> new IllegalArgumentException("'template' is required")))
             .nameLabel(runContext.render(nameLabel).as(String.class).orElse(null))
             .nameDescription(runContext.render(nameDescription).as(String.class).orElse(null))
             .cpus(runContext.render(cpus).as(Integer.class).map(Integer::doubleValue).orElse(null))
@@ -167,14 +174,15 @@ public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<Create
             .createVtpm(runContext.render(createVtpm).as(Boolean.class).orElse(null));
 
         var client = connect(runContext);
+        body.template(templateUuid(client, rTemplate));
         var mapper = client.apiClient().getObjectMapper();
-        var rVdis = runContext.render(vdis).asList(Map.class);
+        var rVdis = XoLists.render(runContext, vdis, Map.class, "vdis");
         if (!rVdis.isEmpty()) {
             body.vdis(rVdis.stream()
                 .map(vdi -> XoStrictConversion.convertAnyOf(mapper, vdi, UnbrandCreateVmBodyVdisInner.class, UnbrandCreateVmBodyVdisInner.schemas.values(), "vdis", "field names of the XO create_vm `vdis` entries (snake_case)"))
                 .toList());
         }
-        var rVifs = runContext.render(vifs).asList(Map.class);
+        var rVifs = XoLists.render(runContext, vifs, Map.class, "vifs");
         if (!rVifs.isEmpty()) {
             body.vifs(rVifs.stream()
                 .map(vif -> XoStrictConversion.convertAnyOf(mapper, vif, UnbrandCreateVmBodyVifsInner.class, UnbrandCreateVmBodyVifsInner.schemas.values(), "vifs", "field names of the XO create_vm `vifs` entries (snake_case)"))
@@ -191,6 +199,18 @@ public class CreateVm extends AbstractXoAsyncTask implements RunnableTask<Create
         runContext.logger().info("Xen Orchestra task {} is {}, VM id: {}", result.taskId(), result.status(), vmId);
 
         return Output.builder().taskId(result.taskId()).status(result.status()).vmId(vmId).build();
+    }
+
+    // create_vm only accepts the bare template uuid, while `ListTemplates` also returns `<poolId>-<uuid>` ids for built-in templates
+    private static String templateUuid(XoClient client, String rTemplate) {
+        if (UUID.matcher(rTemplate).matches()) {
+            return rTemplate;
+        }
+        var resolved = XoErrors.call("resolve template " + rTemplate, () -> XoActions.getObject(client, "/vm-templates/" + ApiClient.urlEncode(rTemplate) + "?fields=uuid"));
+        if (!(resolved.get("uuid") instanceof String uuid) || uuid.isBlank()) {
+            throw new IllegalArgumentException("Template '" + rTemplate + "' has no uuid in Xen Orchestra: pass the `uuid` of the template as listed by ListTemplates.");
+        }
+        return uuid;
     }
 
     @SuperBuilder

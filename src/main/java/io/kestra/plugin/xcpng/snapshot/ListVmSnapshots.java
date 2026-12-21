@@ -53,6 +53,11 @@ public class ListVmSnapshots extends AbstractXoList {
     private Property<String> vmId;
 
     @Override
+    protected String collectionPath() {
+        return "/vm-snapshots";
+    }
+
+    @Override
     protected String defaultFields() {
         return "id,name_label,snapshot_time,tags";
     }

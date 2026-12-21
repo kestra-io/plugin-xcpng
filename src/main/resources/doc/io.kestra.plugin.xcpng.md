@@ -50,7 +50,7 @@ Their outputs always include `taskId` and `status` (`success`, or `pending` with
 
 - `ListVms`: lists VMs with `fields`, `filter` (XO live-filter syntax), `limit` (1000 by default, raise it to get more) and `fetchType` (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`). Use `fetchType: STORE` on large estates.
 - `GetVm`: returns the main attributes of a VM. `waitForIp` polls until the guest tools report an address, which is exposed in `addresses`.
-- `CreateVm`: creates a VM from a `template` in a `poolId`. Returns `vmId`. Disks (`vdis`), network interfaces (`vifs`) and `install` use the field names of the XO `create_vm` API.
+- `CreateVm`: creates a VM from a `template` in a `poolId`. Pass the template `uuid` returned by `ListTemplates`; a `<poolId>-<uuid>` id of a built-in template is resolved to its `uuid` first. Returns `vmId`. Disks (`vdis`), network interfaces (`vifs`) and `install` use the field names of the XO `create_vm` API.
 - `CloneVm`: fast clone by default, or a full copy to `srId`. Returns `vmId`.
 - `UpdateVm`: updates fields and adds or removes tags. Synchronous.
 - `DeleteVm`: deletes a VM. Synchronous.
@@ -74,9 +74,9 @@ Their outputs always include `taskId` and `status` (`success`, or `pending` with
 Backups live in Xen Orchestra's own job engine: the plugin runs and reads them, it does not define them. Restoring a backup is not available in the XO REST API yet.
 
 - `ListBackupJobs`: lists backup jobs. `jobType` is `VM`, `MIRROR`, `METADATA` or `ALL` (default). The property is not called `type` because Kestra uses that name for the task class.
-- `RunBackupJob`: runs the backup job of a schedule (`scheduleId`) and waits for the XO task, like the other asynchronous actions. It fails when the XO task fails; kill aborts the XO task.
+- `RunBackupJob`: runs the backup job of a schedule (`scheduleId`). XO answers with a schedule run task that always succeeds, and the backup is a second task (`backup run`): with `waitForCompletion` the task finds that backup task (or, failing that, the backup log of the schedule, within `backupLookupTimeout`, 30 seconds by default), waits for it and fails with XO's message when the backup fails. `taskId` is the schedule run task, `backupTaskId` or `backupLogId` identify the backup. With `waitForCompletion: false` only the schedule run task id is returned: check the outcome with `GetBackupLogs`. Kill aborts the backup task.
 - `GetBackupLogs`: reads one backup log with `logId`, or lists logs with `filter`, `fields`, `limit` and `fetchType`, for example `filter: "status:failure"`. Add `tasks` to `fields` to get the per-VM outcome.
-- `ListBackupArchives`: lists the VM backup archives, optionally only those of the `backupRepository` ids. XO reads the repositories to answer, so narrow it on large repositories.
+- `ListBackupArchives`: lists the VM backup archives, optionally only those of the `backupRepository` ids (a YAML list). XO lists nothing when no repository is given, so the task passes every repository id of `/backup-repositories` by default. XO reads the repositories to answer, so narrow it on large repositories.
 
 Backup logs (`/backup-logs`) and backup jobs (`/backup-jobs`) are read as raw JSON: the SDK models cannot hold the nested `tasks` of a log nor the union of job types. A `jobType` other than `ALL` is applied as an XO `type` filter, combined with your `filter`. The deprecated `/backup/logs` and `/backup/jobs/*` routes are not used. Their payloads are returned as XO sends them.
 

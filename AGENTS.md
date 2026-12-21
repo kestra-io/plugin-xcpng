@@ -33,7 +33,7 @@ Credentials: `token` (preferred) or `username` with `password`, never both. `ins
 - `io.kestra.plugin.xcpng.XoConnection` / `XoClientFactory`: validate the properties and build the SDK client.
 - `io.kestra.plugin.xcpng.XoErrors`: maps SDK exceptions to actionable messages.
 - `io.kestra.plugin.xcpng.vm.*`, `snapshot.*`, `template.*`, `task.WaitForTask`, `task.AbortTask`: the tasks.
-- `io.kestra.plugin.xcpng.backup.ListBackupJobs` (`jobType` VM, MIRROR, METADATA, ALL), `RunBackupJob` (by `scheduleId`, `POST /schedules/{id}/actions/run`), `GetBackupLogs` (`logId`, or a list), `ListBackupArchives` (`backupRepository`).
+- `io.kestra.plugin.xcpng.backup.ListBackupJobs` (`jobType` VM, MIRROR, METADATA, ALL), `RunBackupJob` (by `scheduleId`, `POST /schedules/{id}/actions/run`, then waits for the separate `backup run` task found by `BackupRuns`, or the backup log), `GetBackupLogs` (`logId`, or a list), `ListBackupArchives` (`backupRepository`).
 - `io.kestra.plugin.xcpng.vm.Trigger`: polling trigger on `GET /vms`. It diffs by VM id against the previous poll kept in the namespace KV store (key `xcpng_vm_trigger_<len>_<flowId>_<len>_<triggerId>`), compares only the requested `fields`, and fires on `ADD`, `UPDATE` and `REMOVE`.
 
 ### Project Structure

@@ -14,17 +14,17 @@ public final class XoLists {
     /**
      * A scalar such as {@code fields: id,name} validates as a flow but fails to parse as a list at run time with a bare
      * Jackson error: this names the property and shows the expected syntax. Comma strings are deliberately not split.
+     * The Jackson exception is logged at DEBUG only and not chained, so it does not add a second ERROR line.
      */
-    public static <T> List<T> render(RunContext runContext, Property<List<T>> property, Class<T> itemType, String name) throws IllegalVariableEvaluationException {
+    public static <L extends List<?>, I> L render(RunContext runContext, Property<L> property, Class<I> itemType, String name) throws IllegalVariableEvaluationException {
         try {
             return runContext.render(property).asList(itemType);
         } catch (Exception e) {
             if (!hasCause(e, JsonProcessingException.class)) {
                 throw e;
             }
-            throw new IllegalArgumentException(
-                "`" + name + "` must be a list, e.g. `" + name + ": [a, b]` or one `- item` per line; got `" + property + "`", e
-            );
+            runContext.logger().debug("Cannot read '{}' as a list", name, e);
+            throw new IllegalArgumentException("`" + name + "` must be a list, e.g. `" + name + ": [a, b]` or one `- item` per line; got `" + property + "`");
         }
     }
 

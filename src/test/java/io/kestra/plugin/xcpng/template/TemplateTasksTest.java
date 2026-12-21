@@ -12,6 +12,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TemplateTasksTest extends AbstractXoStubTest {
     @Test
+    void list_templates_asks_for_the_uuid_by_default() throws Exception {
+        stub.on("GET", "/vm-templates", Response.json(200, "[]"));
+
+        ListTemplates.builder().id(id()).type(ListTemplates.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).build().run(runContext());
+
+        assertThat(java.net.URLDecoder.decode(stub.requests("GET", "/vm-templates").getFirst().query(), java.nio.charset.StandardCharsets.UTF_8), containsString("fields=id,uuid,"));
+    }
+
+    @Test
     void list_templates() throws Exception {
         stub.on("GET", "/vm-templates", Response.json(200, "[{\"id\":\"tpl-1\",\"name_label\":\"Debian 12\",\"isDefaultTemplate\":true}]"));
 

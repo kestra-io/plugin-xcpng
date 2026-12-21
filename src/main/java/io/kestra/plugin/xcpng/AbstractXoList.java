@@ -72,6 +72,9 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     protected abstract String defaultFields();
 
+    // named in error messages, e.g. `list /vms`
+    protected abstract String collectionPath();
+
     protected abstract Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception;
 
     protected String effectiveFilter(RunContext runContext, String renderedFilter) throws Exception {
@@ -103,7 +106,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
         try {
             fetched = fetch(runContext, client, effectiveFields, rFilter, rFetchLimit);
         } catch (ApiException e) {
-            throw XoErrors.translate("list", e, StringUtils.isNotBlank(rFilter));
+            throw XoErrors.translate("list " + collectionPath(), e, StringUtils.isNotBlank(rFilter));
         }
         var items = XoItems.toItems(fetched, client.apiClient().getObjectMapper());
         runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());

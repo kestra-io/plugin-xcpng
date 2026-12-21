@@ -52,6 +52,11 @@ import tech.vates.xenorchestra.client.ApiException;
 )
 public class ListVms extends AbstractXoList {
     @Override
+    protected String collectionPath() {
+        return "/vms";
+    }
+
+    @Override
     protected String defaultFields() {
         return "id,name_label,name_description,power_state,tags";
     }

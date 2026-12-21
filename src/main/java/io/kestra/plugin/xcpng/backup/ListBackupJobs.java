@@ -70,6 +70,11 @@ public class ListBackupJobs extends AbstractXoList {
     private Property<JobType> jobType = Property.ofValue(JobType.ALL);
 
     @Override
+    protected String collectionPath() {
+        return "/backup-jobs";
+    }
+
+    @Override
     protected String defaultFields() {
         return "id,name,type,mode";
     }

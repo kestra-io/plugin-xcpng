@@ -59,15 +59,35 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
         return Duration.ofMinutes(30);
     }
 
+    protected Duration renderedWaitTimeout(RunContext runContext) throws Exception {
+        return runContext.render(waitTimeout).as(Duration.class).orElse(defaultWaitTimeout());
+    }
+
     protected XoTaskResult await(RunContext runContext, XoClient client, String taskId) throws Exception {
+        var wait = runContext.render(waitForCompletion).as(Boolean.class).orElse(true);
+        var rTimeout = renderedWaitTimeout(runContext);
+        return guarded(runContext, client, taskId, waiter -> wait ? waiter.await(taskId, rTimeout) : XoTaskResult.pending(taskId));
+    }
+
+    /**
+     * Waits for a task to end without judging its status, so that the caller can build its own error message.
+     * A kill while waiting aborts this task.
+     */
+    protected XoTaskResult awaitEnded(RunContext runContext, XoClient client, String taskId, Duration timeout) throws Exception {
+        return guarded(runContext, client, taskId, waiter -> waiter.awaitEnd(taskId, timeout));
+    }
+
+    @FunctionalInterface
+    private interface Waiting {
+        XoTaskResult run(XoTaskWaiter waiter) throws Exception;
+    }
+
+    private XoTaskResult guarded(RunContext runContext, XoClient client, String taskId, Waiting waiting) throws Exception {
         var logger = runContext.logger();
         if (taskId == null || taskId.isBlank()) {
             throw new IllegalStateException("Xen Orchestra did not return a task id for this action, so there is nothing to wait for.");
         }
         logger.info("Xen Orchestra task {} started", taskId);
-
-        var wait = runContext.render(waitForCompletion).as(Boolean.class).orElse(true);
-        var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(defaultWaitTimeout());
 
         // the once-guard keeps a kill() racing with the check below from aborting twice
         var aborted = new AtomicBoolean(false);
@@ -83,7 +103,7 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
                 abortOnce.run();
                 throw new IllegalStateException("Killed: Xen Orchestra task " + taskId + " was asked to abort");
             }
-            return wait ? new XoTaskWaiter(client, logger).await(taskId, rTimeout) : XoTaskResult.pending(taskId);
+            return waiting.run(new XoTaskWaiter(client, logger));
         } finally {
             killable.set(null);
         }

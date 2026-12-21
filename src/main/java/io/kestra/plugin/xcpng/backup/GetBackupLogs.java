@@ -83,6 +83,11 @@ public class GetBackupLogs extends AbstractXoList {
     private Property<String> logId;
 
     @Override
+    protected String collectionPath() {
+        return "/backup-logs";
+    }
+
+    @Override
     protected String defaultFields() {
         return "id,jobId,message,status,start,end";
     }

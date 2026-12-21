@@ -6,6 +6,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoList;
+import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoClient;
 import io.kestra.plugin.xcpng.XoLists;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -14,8 +15,10 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
+import java.util.Map;
 
 @SuperBuilder
 @ToString
@@ -54,10 +57,15 @@ import java.util.List;
 public class ListBackupArchives extends AbstractXoList {
     @Schema(
         title = "Backup repository",
-        description = "Id of the backup repository to read, or a list of ids. Defaults to every repository."
+        description = "Ids of the backup repositories to read, as a YAML list. Defaults to every repository: XO answers an empty list when none is given, so the task looks the repositories up first."
     )
     @PluginProperty(group = "processing")
     private Property<List<String>> backupRepository;
+
+    @Override
+    protected String collectionPath() {
+        return "/backup-archives";
+    }
 
     @Override
     protected String defaultFields() {
@@ -67,7 +75,17 @@ public class ListBackupArchives extends AbstractXoList {
     @Override
     protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception {
         var repositories = XoLists.render(runContext, backupRepository, String.class, "backupRepository");
-        var response = client.backupArchives().getBackupArchives(repositories.isEmpty() ? null : repositories, fields, false, false, filter, limit);
+        if (repositories.isEmpty()) {
+            // without `backup-repository` a real XO lists nothing
+            repositories = XoActions.getCollection(client, "/backup-repositories", "id", null, null).stream()
+                .map(repository -> repository instanceof Map<?, ?> map ? String.valueOf(map.get("id")) : StringUtils.substringAfterLast(String.valueOf(repository), "/"))
+                .toList();
+            if (repositories.isEmpty()) {
+                runContext.logger().info("Xen Orchestra has no backup repository, so there is no archive to list");
+                return List.of();
+            }
+        }
+        var response = client.backupArchives().getBackupArchives(repositories, fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }
 }
