@@ -95,4 +95,18 @@ Polls `GET /vms` every `interval` (1 minute by default) and starts one execution
 - The previous poll is kept in the namespace KV store under a key starting with `xcpng_vm_trigger_`, and advanced on every poll, even when no event matches `eventType`. The first poll records that baseline and does not fire. Changing `filter`, `fields` or `nameRegex` records a new baseline instead of reporting a difference.
 - A VM that stops matching `filter` or `nameRegex` is reported as `REMOVE`. A failed poll leaves the state untouched.
 - Outputs: `vms`, a list of `{id, eventType, vm}` where `vm` holds the watched fields (the last known ones for `REMOVE`), and `size`.
-- Polling cannot see a change that is undone between two polls. A realtime trigger is not available yet.
+- Polling cannot see a change that is undone between two polls. Use `vm.RealtimeTrigger` to react as the changes happen.
+
+### `vm.RealtimeTrigger`
+
+Opens the Xen Orchestra event stream (`GET /rest/v0/events`, Server-Sent Events), subscribes to the `VM` collection and starts one execution per matching event, as it happens. It takes the same `filter`, `fields`, `nameRegex` and `eventType` as `vm.Trigger`, with the same meaning (VMs compared by id, only `fields` count as a change, a VM leaving `filter` or `nameRegex` is a `REMOVE`), plus `pingTimeout` (`PT90S` by default).
+
+**Choosing between the two.** Use `vm.RealtimeTrigger` when the reaction must be immediate and nothing between the worker and XO cuts long-lived connections. Use `vm.Trigger` behind a reverse proxy, load balancer or firewall that closes idle or streaming HTTP connections, when a few seconds of delay are fine, or when changes made while Kestra is down must still be reported: the polling trigger keeps its last poll in the KV store, the realtime trigger keeps it in memory.
+
+- On start it lists the VMs once and records them as the baseline, silently. There is no `emitOnFirstRun`: after a Kestra restart, what changed in the meantime is not reported.
+- XO pings every 30 seconds. After `pingTimeout` without any line, after the connection drops, or when XO cuts a client that reads too slowly (above 20 MiB buffered), the trigger waits 1 second (doubling up to 1 minute while it keeps failing), reconnects, subscribes again, and lists the VMs to report what changed while it was away. A change seen both ways is reported once.
+- XO subscriptions cannot filter: with `filter` set, every event that changes a watched field makes the trigger ask XO whether that VM matches the filter (one small request per event). Without `filter`, the events alone are enough.
+- A refused connection (`401`, `403`, `404`), a refused subscription or a TLS error fails the trigger with XO's message and hint (a `404` names the minimum XO version) instead of retrying forever. Network errors and `5xx` are retried.
+- Stopping or killing the trigger removes the subscription and closes the connection.
+- XO permission: read access to the VMs. The stream is opened with the same credentials and `insecure` setting as the other tasks, so the same ACLs apply.
+- Outputs: `id`, `eventType` and `vm` (the watched fields, the last known ones for `REMOVE`). Unlike `vm.Trigger`, one execution is started per event, so there is no `vms` list.

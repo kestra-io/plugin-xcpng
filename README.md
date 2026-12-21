@@ -40,7 +40,7 @@
 ## What
 
 - Manages XCP-ng virtual machines through the Xen Orchestra REST API (`/rest/v0`), using the official generated Java SDK (`tech.vates:xenorchestra-generated-sdk`).
-- Tasks live under `io.kestra.plugin.xcpng.vm`, `snapshot`, `template`, `backup` and `task`, and `vm.Trigger` polls the VM list for added, updated and removed VMs. Requires Kestra 2.0.0 or later (Java 25) and Xen Orchestra 6.11.0 or later (REST API 0.43.1).
+- Tasks live under `io.kestra.plugin.xcpng.vm`, `snapshot`, `template`, `backup` and `task`, `vm.Trigger` polls the VM list for added, updated and removed VMs, and `vm.RealtimeTrigger` reacts to the same changes as XO reports them over its event stream. Requires Kestra 2.0.0 or later (Java 25) and Xen Orchestra 6.11.0 or later (REST API 0.43.1).
 
 ## Why
 
@@ -52,7 +52,7 @@ Set `url` and either `token` or `username` with `password` on each task, with th
 
 ## Tests
 
-Unit tests run against a JDK `HttpServer` stub. A subset also runs against the Vates `xo-api-sim` simulator, started with `.github/setup-unit.sh` (`docker-compose-ci.yml`). The simulator does not cover schedule runs, backup jobs, logs or archives, so the `backup` tasks are tested on the stub only.
+Unit tests run against a JDK `HttpServer` stub. A subset also runs against the Vates `xo-api-sim` simulator, started with `.github/setup-unit.sh` (`docker-compose-ci.yml`). The simulator does not cover schedule runs, backup jobs, logs or archives, nor the `/events` stream (its image has no such route), so the `backup` tasks and `vm.RealtimeTrigger` are tested on the stub only.
 
 ## Running Kestra locally with this plugin
 

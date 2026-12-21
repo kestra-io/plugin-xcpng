@@ -1,7 +1,7 @@
 group: io.kestra.plugin.xcpng.vm
 name: "vm"
 title: "XCP-ng VM"
-description: "Tasks and a polling trigger that list, create, clone, update, delete, power-cycle, migrate and watch XCP-ng virtual machines."
+description: "Tasks, a polling trigger and a realtime trigger that list, create, clone, update, delete, power-cycle, migrate and watch XCP-ng virtual machines."
 body: "Identify the VM by its id and set the Xen Orchestra url and token. Actions wait for the XO task by default; set waitForCompletion to false to get the taskId back immediately and resume with task.WaitForTask."
 videos: []
 createdBy: "Kestra Core Team"

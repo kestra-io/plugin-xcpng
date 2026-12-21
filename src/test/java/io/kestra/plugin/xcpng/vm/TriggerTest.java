@@ -365,7 +365,7 @@ class TriggerTest extends AbstractXoStubTest {
         var before = Map.of("vm-1", (Map<String, Object>) Map.<String, Object>of("a", 1, "b", Map.of("x", 2L, "y", 3)));
         var after = Map.of("vm-1", (Map<String, Object>) Map.<String, Object>of("b", Map.of("y", 3L, "x", 2), "a", 1L));
 
-        assertThat(Trigger.diff(before, after), empty());
-        assertThat(Trigger.diff(before, Map.of()), hasSize(1));
+        assertThat(VmWatch.diff(before, after), empty());
+        assertThat(VmWatch.diff(before, Map.of()), hasSize(1));
     }
 }

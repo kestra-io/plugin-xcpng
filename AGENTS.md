@@ -3,7 +3,7 @@
 ## What
 
 - Manages XCP-ng virtual machines through Xen Orchestra (XO) and its REST API (`/rest/v0`), in the `io.kestra.plugin.xcpng` package tree.
-- Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate, and the polling `Trigger`), `snapshot` (create, list, delete, revert), `template` (list, delete), `backup` (list jobs, run a schedule, read logs, list archives) and `task` (wait for or abort an XO task).
+- Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate, the polling `Trigger` and the SSE `RealtimeTrigger`), `snapshot` (create, list, delete, revert), `template` (list, delete), `backup` (list jobs, run a schedule, read logs, list archives) and `task` (wait for or abort an XO task).
 - Requires Kestra 2.0.0 or later (Java 25), because the XO SDK ships Java 25 bytecode, and Xen Orchestra 6.11.0 or later (REST API 0.43.1), the version the plugin was validated against.
 
 ## Why
@@ -17,9 +17,11 @@
 Single-module plugin. Source packages under `io.kestra.plugin`:
 
 - `xcpng`: connection, client factory, task waiting and base classes (no task or trigger lives in the root package).
-- `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.backup`, `xcpng.task`: the tasks and the VM trigger.
+- `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.backup`, `xcpng.task`: the tasks and the VM triggers.
 
 The client is the official generated SDK `tech.vates:xenorchestra-generated-sdk` (package `tech.vates.xenorchestra.client`). Jackson is excluded from the SDK dependency because Kestra core provides it. The SDK types clone and snapshot as `void`, drops the 202 body, and mis-deserializes the `create_vm` answer, so `XoActions` posts those actions over the SDK's own HTTP client and reads the XO task id from the `{"taskId"}` body first, with the `Location` header as a fallback. `XoTaskWaiter` also reads tasks as raw JSON, because the task `result` can be an object or a plain id. Backup logs (`/backup-logs`) and all backup jobs (`/backup-jobs`, `jobType` becomes a `type` filter) are also read as raw JSON through `XoActions.getCollection` / `getObject`: the SDK models cannot deserialize the nested `tasks` of a backup log nor the `/backup-jobs` union.
+
+The SDK cannot stream `GET /events` (`openSseConnection()` returns `void`), so `XoEventStream` reads it over the SDK `ApiClient` own HTTP client and request interceptor, which keeps the task-scoped TLS context and the authentication.
 
 Credentials: `token` (preferred) or `username` with `password`, never both. `insecure: true` installs a trust-all `SSLContext` on that task's HTTP client only.
 
@@ -34,7 +36,10 @@ Credentials: `token` (preferred) or `username` with `password`, never both. `ins
 - `io.kestra.plugin.xcpng.XoErrors`: maps SDK exceptions to actionable messages.
 - `io.kestra.plugin.xcpng.vm.*`, `snapshot.*`, `template.*`, `task.WaitForTask`, `task.AbortTask`: the tasks.
 - `io.kestra.plugin.xcpng.backup.ListBackupJobs` (`jobType` VM, MIRROR, METADATA, ALL), `RunBackupJob` (by `scheduleId`, `POST /schedules/{id}/actions/run`, then waits for the separate `backup run` task found by `BackupRuns`, or the backup log), `GetBackupLogs` (`logId`, or a list), `ListBackupArchives` (`backupRepository`).
+- `io.kestra.plugin.xcpng.vm.AbstractVmTrigger`: connection and watch properties (`filter`, `fields`, `nameRegex`, `eventType`) shared by both VM triggers, with the `EventType` enum and the `Change` output item. `VmWatch` holds the rendered watch settings, the fetch of the watched VMs and the diff by VM id (`Trigger` and `RealtimeTrigger` both use it).
 - `io.kestra.plugin.xcpng.vm.Trigger`: polling trigger on `GET /vms`. It diffs by VM id against the previous poll kept in the namespace KV store (key `xcpng_vm_trigger_<len>_<flowId>_<len>_<triggerId>`), compares only the requested `fields`, and fires on `ADD`, `UPDATE` and `REMOVE`.
+- `io.kestra.plugin.xcpng.vm.RealtimeTrigger`: `RealtimeTriggerInterface` trigger on the XO event stream, one execution per matching event (`id`, `eventType`, `vm`). It lists the VMs once as a silent baseline and keeps the last known VMs in memory only (no KV state), so changes made while Kestra is down are not reported. `VmWatch.apply` folds each `add`, `update` or `remove` event into that state and asks XO about the one VM when a `filter` is set, because the subscription cannot filter. On a drop, a ping timeout (`pingTimeout`, 90 s) or a queue overflow it reconnects with a backoff (1 s to 1 min), subscribes again and resyncs with `GET /vms`. `stop()` only flags the listener, which unsubscribes and closes the stream itself; `kill()` also waits for it, bounded.
+- `io.kestra.plugin.xcpng.XoEventStream`: one `GET /events` connection and its subscription (`POST /events/{connId}/subscriptions`, removed with `DELETE .../subscriptions/VM`). A reader thread parses lines (`SseParser`) into a bounded queue; a full queue drops the event and `next()` then returns the synthetic `overflow` event. Failures a retry can fix are `IOException`, the others (`401`, `403`, `404`, TLS) are `IllegalStateException`.
 
 ### Project Structure
 
@@ -58,9 +63,9 @@ plugin-xcpng/
 
 - Base the wording on the implemented packages and classes, not on template README text.
 - Do not set a global JVM TLS property; TLS relaxation stays scoped to the task's client.
-- Tasks stay stateless: build the SDK client in `run()`, keep nothing between runs. The trigger keeps its previous poll in the namespace KV store only.
+- Tasks stay stateless: build the SDK client in `run()`, keep nothing between runs. The polling trigger keeps its previous poll in the namespace KV store only; the realtime trigger keeps its state for the life of the listener and frees the stream on stop and kill.
 - `type` is the task class in Kestra: a property selecting a kind of object is named after it (`jobType`), and an object id never uses `id` (`logId`, `scheduleId`).
-- The simulator covers no backup endpoint: backup tasks are tested on `XoStubServer` and need validation on a real XO before release.
+- The simulator covers no backup endpoint and no `/events` route (`xo-api-sim` 0.4.0 excludes it, despite its README): backup tasks and the realtime trigger are tested on `XoStubServer` (`XoEventsStub` fakes the event stream) and need validation on a real XO before release.
 
 ## References
 

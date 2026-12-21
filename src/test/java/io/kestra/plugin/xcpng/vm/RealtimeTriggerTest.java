@@ -1,0 +1,303 @@
+package io.kestra.plugin.xcpng.vm;
+
+import io.kestra.core.models.triggers.TriggerEvaluationResult;
+import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.core.utils.TestsUtils;
+import io.kestra.plugin.xcpng.AbstractXoStubTest;
+import io.kestra.plugin.xcpng.Eventually;
+import io.kestra.plugin.xcpng.XoEventsStub;
+import io.kestra.plugin.xcpng.XoStubServer.Response;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.instanceOf;
+import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class RealtimeTriggerTest extends AbstractXoStubTest {
+    private static final Duration WAIT = Duration.ofSeconds(15);
+
+    private final AtomicReference<Response> vms = new AtomicReference<>(Response.json(200, "[]"));
+    private final List<TriggerEvaluationResult> results = new CopyOnWriteArrayList<>();
+    private final List<Throwable> errors = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean completed = new AtomicBoolean();
+    private XoEventsStub events;
+    private RealtimeTrigger running;
+    private Thread listener;
+
+    @AfterEach
+    void stopTrigger() throws InterruptedException {
+        if (running != null) {
+            running.kill();
+        }
+        if (listener != null) {
+            listener.join(Duration.ofSeconds(20));
+        }
+    }
+
+    private static String vm(String id, String name, String power) {
+        return "{\"id\":\"" + id + "\",\"name_label\":\"" + name + "\",\"power_state\":\"" + power + "\"}";
+    }
+
+    private static Response vmList(String... vms) {
+        return Response.json(200, "[" + String.join(",", vms) + "]");
+    }
+
+    private RealtimeTrigger.RealtimeTriggerBuilder<?, ?> trigger() {
+        return trigger(true);
+    }
+
+    // the heartbeat lets the stub notice a client that left, but it also keeps the stream alive: off, the stream goes quiet
+    private RealtimeTrigger.RealtimeTriggerBuilder<?, ?> trigger(boolean heartbeat) {
+        stub.on("GET", "/vms", request -> vms.get());
+        events = heartbeat ? XoEventsStub.on(stub).heartbeat() : XoEventsStub.on(stub);
+        return RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN));
+    }
+
+    private void start(RealtimeTrigger trigger) throws Exception {
+        running = trigger;
+        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+        var publisher = trigger.eval(mock.getKey(), mock.getValue().context());
+        // the publisher blocks the subscribing thread for as long as the trigger lives
+        listener = Thread.ofPlatform().name("test-listener").start(() -> Flux.from(publisher).subscribe(results::add, errors::add, () -> completed.set(true)));
+    }
+
+    // the subscription is made before the VMs are listed: once both happened, the trigger is listening
+    private XoEventsStub.Connection startAndAwaitReady(RealtimeTrigger trigger, int connectionIndex, int vmListings) throws Exception {
+        if (running == null) {
+            start(trigger);
+        }
+        var connection = events.connection(connectionIndex, WAIT);
+        Eventually.await("the subscription and the VM listing", WAIT, () -> !stub.requests("POST", "/events/" + connection.id() + "/subscriptions").isEmpty()
+            && stub.requests("GET", "/vms").size() >= vmListings);
+        Thread.sleep(100);
+        return connection;
+    }
+
+    private XoEventsStub.Connection ready(RealtimeTrigger trigger) throws Exception {
+        return startAndAwaitReady(trigger, 0, 1);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> variables(TriggerEvaluationResult result) {
+        return (Map<String, Object>) (Map<?, ?>) result.trigger().getVariables();
+    }
+
+    private List<String> summary() {
+        return results.stream().map(result -> variables(result).get("eventType") + ":" + variables(result).get("id")).toList();
+    }
+
+    private void awaitResults(int count) throws InterruptedException {
+        Eventually.await(count + " execution(s)", WAIT, () -> results.size() >= count);
+    }
+
+    @Test
+    void it_records_a_silent_baseline_then_fires_once_per_add_update_and_remove() throws Exception {
+        vms.set(vmList(vm("vm-1", "web-01", "Running")));
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+
+        assertThat(results, empty());
+        connection.send("add", vm("vm-2", "web-02", "Running"));
+        connection.send("update", vm("vm-1", "web-01", "Halted"));
+        connection.send("remove", vm("vm-2", "web-02", "Running"));
+        awaitResults(3);
+
+        assertThat(summary(), contains("ADD:vm-2", "UPDATE:vm-1", "REMOVE:vm-2"));
+        assertThat(variables(results.getFirst()).get("vm"), is(Map.of("id", "vm-2", "name_label", "web-02", "power_state", "Running")));
+        assertThat(((Map<?, ?>) variables(results.get(1)).get("vm")).get("power_state"), is("Halted"));
+        assertThat(((Map<?, ?>) variables(results.get(2)).get("vm")).get("name_label"), is("web-02"));
+        assertThat(errors, empty());
+    }
+
+    @Test
+    void the_subscription_asks_xo_for_the_vm_collection_and_the_watched_fields() throws Exception {
+        var trigger = trigger().fields(prop(List.of("power_state", "tags"))).nameRegex(prop("^web-")).build();
+        var connection = ready(trigger);
+
+        var body = JacksonMapper.toMap(stub.requests("POST", "/events/" + connection.id() + "/subscriptions").getFirst().body());
+
+        assertThat(body, is(Map.of("collection", "VM", "fields", List.of("power_state", "tags", "id", "name_label"))));
+    }
+
+    @Test
+    void the_event_type_filter_limits_what_fires_but_the_state_still_advances() throws Exception {
+        var trigger = trigger().eventType(prop(List.of(Trigger.EventType.UPDATE))).build();
+        var connection = ready(trigger);
+
+        connection.send("add", vm("vm-2", "web-02", "Running"));
+        connection.send("update", vm("vm-2", "web-02", "Halted"));
+        connection.send("remove", vm("vm-2", "web-02", "Halted"));
+        awaitResults(1);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("UPDATE:vm-2"));
+    }
+
+    @Test
+    void the_name_pattern_keeps_the_other_vms_out_and_a_rename_out_of_it_is_a_removal() throws Exception {
+        vms.set(vmList(vm("vm-1", "web-01", "Running")));
+        var trigger = trigger().nameRegex(prop("^web-")).build();
+        var connection = ready(trigger);
+
+        connection.send("add", vm("vm-2", "db-01", "Running"));
+        connection.send("update", vm("vm-1", "api-01", "Running"));
+        awaitResults(1);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("REMOVE:vm-1"));
+    }
+
+    @Test
+    void with_a_filter_each_event_is_checked_with_xo_and_only_matching_vms_fire() throws Exception {
+        stub.on("GET", "/vms", request -> {
+            var query = URLDecoder.decode(request.query(), StandardCharsets.UTF_8);
+            return query.contains("id:vm-2") ? vmList(vm("vm-2", "web-02", "Running")) : vmList();
+        });
+        events = XoEventsStub.on(stub).heartbeat();
+        var trigger = RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .filter(prop("tags:prod")).build();
+        var connection = ready(trigger);
+
+        connection.send("add", vm("vm-3", "web-03", "Running"));
+        connection.send("add", vm("vm-2", "web-02", "Running"));
+        awaitResults(1);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("ADD:vm-2"));
+        var queries = stub.requests("GET", "/vms").stream().map(request -> URLDecoder.decode(request.query(), StandardCharsets.UTF_8)).toList();
+        assertThat(queries.getFirst(), containsString("filter=tags:prod"));
+        assertThat(queries.get(1), containsString("filter=(tags:prod) id:vm-3"));
+    }
+
+    @Test
+    void a_malformed_event_is_skipped_and_the_trigger_keeps_listening() throws Exception {
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+
+        connection.send("update", "{not json");
+        connection.send("add", vm("vm-2", "web-02", "Running"));
+        awaitResults(1);
+
+        assertThat(summary(), contains("ADD:vm-2"));
+        assertThat(errors, empty());
+    }
+
+    @Test
+    void a_silent_connection_is_reopened_subscribed_again_and_what_was_missed_is_reported_once() throws Exception {
+        vms.set(vmList(vm("vm-1", "web-01", "Running")));
+        // no heartbeat: the first connection goes quiet, which is what a proxy cutting the stream looks like
+        var trigger = trigger(false).pingTimeout(prop(Duration.ofSeconds(1))).build();
+        var first = ready(trigger);
+        assertThat(first.id(), is("conn-1"));
+
+        vms.set(vmList(vm("vm-1", "web-01", "Halted"), vm("vm-2", "web-02", "Running")));
+        var second = startAndAwaitReady(trigger, 1, 2);
+        awaitResults(2);
+        // XO replays what it saw on the new connection: it is no news
+        second.send("add", vm("vm-2", "web-02", "Running"));
+        second.send("update", vm("vm-1", "web-01", "Halted"));
+        second.send("update", vm("vm-1", "web-01", "Running"));
+        awaitResults(3);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("UPDATE:vm-1", "ADD:vm-2", "UPDATE:vm-1"));
+        assertThat(((Map<?, ?>) variables(results.getLast()).get("vm")).get("power_state"), is("Running"));
+        assertThat(stub.requests("POST", "/events/conn-2/subscriptions"), hasSize(1));
+        assertThat(errors, empty());
+    }
+
+    @Test
+    void a_stream_ended_by_xo_is_reopened_and_the_trigger_resyncs() throws Exception {
+        vms.set(vmList(vm("vm-1", "web-01", "Running"), vm("vm-2", "web-02", "Running")));
+        var trigger = trigger().build();
+        var first = ready(trigger);
+
+        vms.set(vmList(vm("vm-1", "web-01", "Running")));
+        first.drop();
+        startAndAwaitReady(trigger, 1, 2);
+        awaitResults(1);
+
+        assertThat(summary(), contains("REMOVE:vm-2"));
+        assertThat(stub.requests("POST", "/events/conn-2/subscriptions"), hasSize(1));
+    }
+
+    @Test
+    void stopping_unsubscribes_closes_the_stream_and_ends_the_publisher() throws Exception {
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+
+        trigger.stop();
+
+        Eventually.await("the publisher to complete", WAIT, completed::get);
+        assertThat(stub.requests("DELETE", "/events/conn-1/subscriptions/VM"), hasSize(1));
+        Eventually.await("the stream to be closed", WAIT, connection::clientGone);
+        Eventually.await("the reader thread to end", WAIT, () -> Thread.getAllStackTraces().keySet().stream().noneMatch(thread -> thread.getName().equals("xcpng-events-reader")));
+        assertThat(errors, empty());
+        // no reconnection after a stop
+        Thread.sleep(1500);
+        assertThat(events.connections(), hasSize(1));
+    }
+
+    @Test
+    void killing_waits_until_the_stream_is_closed() throws Exception {
+        var trigger = trigger().build();
+        ready(trigger);
+
+        trigger.kill();
+
+        assertThat(completed.get(), is(true));
+        assertThat(stub.requests("DELETE", "/events/conn-1/subscriptions/VM"), hasSize(1));
+    }
+
+    @Test
+    void refused_credentials_fail_the_trigger_with_xo_s_message_instead_of_retrying() throws Exception {
+        stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
+        var trigger = RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).build();
+
+        start(trigger);
+        Eventually.await("the trigger to fail", WAIT, () -> !errors.isEmpty());
+
+        assertThat(errors.getFirst(), instanceOf(IllegalStateException.class));
+        assertThat(errors.getFirst().getMessage(), containsString("HTTP 403"));
+        assertThat(errors.getFirst().getMessage(), containsString("ACLs"));
+        Thread.sleep(1500);
+        assertThat(stub.requests("GET", "/events"), hasSize(1));
+    }
+
+    @Test
+    void a_ping_timeout_that_is_not_positive_is_refused_up_front() throws Exception {
+        var trigger = trigger().pingTimeout(prop(Duration.ZERO)).build();
+        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+
+        var e = assertThrows(IllegalArgumentException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
+
+        assertThat(e.getMessage(), containsString("'pingTimeout' must be positive"));
+        assertThat(stub.requests(), empty());
+    }
+
+    @Test
+    void an_unsafe_name_pattern_is_refused_up_front_like_the_polling_trigger() throws Exception {
+        var trigger = trigger().nameRegex(prop("(a+)+$")).build();
+        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+
+        var e = assertThrows(IllegalArgumentException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
+
+        assertThat(e.getMessage(), containsString("Invalid 'nameRegex'"));
+    }
+}
