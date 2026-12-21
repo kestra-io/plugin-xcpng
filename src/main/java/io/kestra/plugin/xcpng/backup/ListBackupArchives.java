@@ -57,7 +57,8 @@ import java.util.Map;
 public class ListBackupArchives extends AbstractXoList {
     @Schema(
         title = "Backup repository",
-        description = "Ids of the backup repositories to read, as a YAML list. Defaults to every repository: XO answers an empty list when none is given, so the task looks the repositories up first."
+        description = """
+            Ids of the backup repositories to read, as a YAML list. Defaults to every repository: XO answers an empty list when none is given, so the task looks the repositories up first."""
     )
     @PluginProperty(group = "processing")
     private Property<List<String>> backupRepository;

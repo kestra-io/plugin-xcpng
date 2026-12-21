@@ -135,7 +135,11 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         REMOVE
     }
 
-    @Schema(title = "Polling interval", description = "How often Xen Orchestra is polled. Defaults to 1 minute.")
+    @Schema(
+        title = "Polling interval",
+        description = """
+            How often Xen Orchestra is polled. Defaults to 1 minute."""
+    )
     @Builder.Default
     @PluginProperty(group = "execution")
     private Duration interval = Duration.ofSeconds(60);
@@ -161,14 +165,16 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(
         title = "Username",
-        description = "XO user name for basic authentication. Use together with `password`, and not with `token`."
+        description = """
+            XO user name for basic authentication. Use together with `password`, and not with `token`."""
     )
     @PluginProperty(group = "connection")
     private Property<String> username;
 
     @Schema(
         title = "Password",
-        description = "XO password for basic authentication. Use together with `username`, and not with `token`."
+        description = """
+            XO password for basic authentication. Use together with `username`, and not with `token`."""
     )
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
@@ -186,7 +192,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(
         title = "XO filter",
-        description = "XO live-filter expression applied by the server, for example `power_state:Running tags:prod`."
+        description = """
+            XO live-filter expression applied by the server, for example `power_state:Running tags:prod`."""
     )
     @PluginProperty(group = "processing")
     private Property<String> filter;
@@ -202,14 +209,16 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(
         title = "VM name pattern",
-        description = "Regular expression searched in the VM `name_label`, for example `^web-`. Anchor it with `^` and `$` to match the whole name. Only the VMs whose name matches are watched."
+        description = """
+            Regular expression searched in the VM `name_label`, for example `^web-`. Anchor it with `^` and `$` to match the whole name. Only the VMs whose name matches are watched."""
     )
     @PluginProperty(group = "processing")
     private Property<String> nameRegex;
 
     @Schema(
         title = "Event types",
-        description = "Events that start an execution, among `ADD`, `UPDATE` and `REMOVE`. Defaults to all three."
+        description = """
+            Events that start an execution, among `ADD`, `UPDATE` and `REMOVE`. Defaults to all three."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -217,7 +226,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(
         title = "Fire on the first poll",
-        description = "When `true`, the VMs that exist at the first poll are reported as `ADD`. Defaults to `false`: the first poll only records the baseline."
+        description = """
+            When `true`, the VMs that exist at the first poll are reported as `ADD`. Defaults to `false`: the first poll only records the baseline."""
     )
     @Builder.Default
     @PluginProperty(group = "advanced")
@@ -262,7 +272,10 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             changes = rEmitOnFirstRun && !kv.exists(stateKey) ? diff(Map.of(), current) : List.of();
             logger.info("Recorded the baseline of {} VM(s)", current.size());
         }
-        kv.put(stateKey, new KVValueAndMetadata(null, Map.of("signature", signature, "vms", current)));
+        // an unchanged poll leaves the stored baseline identical, so skip rewriting it
+        if (previous.isEmpty() || !changes.isEmpty()) {
+            kv.put(stateKey, new KVValueAndMetadata(null, Map.of("signature", signature, "vms", current)));
+        }
 
         var matching = changes.stream().filter(change -> rEventTypes.contains(change.getEventType())).toList();
         if (matching.isEmpty()) {
@@ -369,15 +382,24 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @ToString
     @NoArgsConstructor
     public static class Change {
-        @Schema(title = "VM id", description = "Id of the VM that changed.")
+        @Schema(
+            title = "VM id",
+            description = """
+                Id of the VM that changed."""
+        )
         private String id;
 
-        @Schema(title = "Event type", description = "`ADD`, `UPDATE` or `REMOVE`.")
+        @Schema(
+            title = "Event type",
+            description = """
+                `ADD`, `UPDATE` or `REMOVE`."""
+        )
         private EventType eventType;
 
         @Schema(
             title = "VM fields",
-            description = "The watched fields of the VM, as of this poll. For `REMOVE`, their last known values."
+            description = """
+                The watched fields of the VM, as of this poll. For `REMOVE`, their last known values."""
         )
         private Map<String, Object> vm;
 
@@ -391,10 +413,18 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Changed VMs", description = "The VMs that were added, updated or removed, with their event type.")
+        @Schema(
+            title = "Changed VMs",
+            description = """
+                The VMs that were added, updated or removed, with their event type."""
+        )
         private final List<Change> vms;
 
-        @Schema(title = "Number of changes", description = "Number of entries in `vms`.")
+        @Schema(
+            title = "Number of changes",
+            description = """
+                Number of entries in `vms`."""
+        )
         private final Integer size;
     }
 }

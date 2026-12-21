@@ -78,7 +78,11 @@ import java.util.List;
     }
 )
 public class GetBackupLogs extends AbstractXoList {
-    @Schema(title = "Backup log id", description = "Id of one backup log. When set, `filter`, `fields` and `limit` are ignored and the whole log is returned.")
+    @Schema(
+        title = "Backup log id",
+        description = """
+            Id of one backup log. When set, `filter`, `fields` and `limit` are ignored and the whole log is returned."""
+    )
     @PluginProperty(group = "main")
     private Property<String> logId;
 

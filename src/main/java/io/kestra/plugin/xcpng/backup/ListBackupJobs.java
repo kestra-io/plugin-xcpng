@@ -62,7 +62,8 @@ public class ListBackupJobs extends AbstractXoList {
 
     @Schema(
         title = "Backup job type",
-        description = "`VM` for VM backup jobs, `MIRROR` for mirror backup jobs, `METADATA` for XO and pool metadata backup jobs, or `ALL` (default) for every job."
+        description = """
+            `VM` for VM backup jobs, `MIRROR` for mirror backup jobs, `METADATA` for XO and pool metadata backup jobs, or `ALL` (default) for every job."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")

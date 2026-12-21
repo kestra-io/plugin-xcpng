@@ -13,6 +13,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,11 @@ public final class XoActions {
     }
 
     public static Reply send(XoClient client, String method, String path, Object body) throws ApiException {
+        return send(client, method, path, body, client.apiClient().getReadTimeout());
+    }
+
+    // the timeout is per request: the client's shared read timeout is also used by concurrent calls (abort on kill)
+    public static Reply send(XoClient client, String method, String path, Object body, Duration timeout) throws ApiException {
         var apiClient = client.apiClient();
         try {
             var publisher = body == null
@@ -52,7 +58,7 @@ public final class XoActions {
             var builder = HttpRequest.newBuilder(URI.create(apiClient.getBaseUri() + path))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                .timeout(apiClient.getReadTimeout())
+                .timeout(timeout)
                 .method(method, publisher);
             apiClient.getRequestInterceptor().accept(builder);
 

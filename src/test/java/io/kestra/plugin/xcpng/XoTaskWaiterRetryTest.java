@@ -60,4 +60,24 @@ class XoTaskWaiterRetryTest extends AbstractXoStubTest {
         assertThat(result.status(), is("success"));
         assertThat(calls.get(), is(2));
     }
+
+    @Test
+    void the_long_poll_timeout_is_per_request_and_leaves_the_client_read_timeout_alone() throws Exception {
+        stub.on("GET", "/tasks/t1", request -> {
+            try {
+                Thread.sleep(Duration.ofSeconds(8));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return Response.json(200, taskJson("t1", "pending", "null"));
+        });
+        var client = client(stub.url());
+        var start = System.nanoTime();
+
+        assertThrows(XoTaskWaiter.TimeoutException.class, () -> new XoTaskWaiter(client, LoggerFactory.getLogger(XoTaskWaiterRetryTest.class), Duration.ofMillis(10)).awaitEnd("t1", Duration.ofSeconds(1)));
+
+        // the 5 s client read timeout would have let the poll run longer than the 1 s wait budget
+        assertThat(Duration.ofNanos(System.nanoTime() - start).toMillis(), lessThan(4000L));
+        assertThat(client.apiClient().getReadTimeout(), is(Duration.ofSeconds(5)));
+    }
 }

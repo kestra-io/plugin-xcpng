@@ -119,7 +119,11 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
     private static final Duration LOOKUP_PAUSE = Duration.ofSeconds(1);
     private static final Duration LOG_POLL_PAUSE = Duration.ofSeconds(2);
 
-    @Schema(title = "Schedule id", description = "Id of the XO schedule whose backup job to run.")
+    @Schema(
+        title = "Schedule id",
+        description = """
+            Id of the XO schedule whose backup job to run."""
+    )
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> scheduleId;
@@ -276,19 +280,22 @@ public class RunBackupJob extends AbstractXoAsyncTask implements RunnableTask<Ru
     public static class Output extends XoTaskOutput {
         @Schema(
             title = "Backup run task id",
-            description = "Id of the XO `backup run` task that did the backup. Empty when `waitForCompletion` is `false`, or when the outcome was read from the backup log."
+            description = """
+                Id of the XO `backup run` task that did the backup. Empty when `waitForCompletion` is `false`, or when the outcome was read from the backup log."""
         )
         private final String backupTaskId;
 
         @Schema(
             title = "Run start on XO",
-            description = "XO's start time of the schedule run, in epoch milliseconds, on XO's clock. Use it to select this run's backup log, for example `start:>={{ outputs.<task>.runStart }}` in a `GetBackupLogs` filter. Empty when XO's task could not be read."
+            description = """
+                XO's start time of the schedule run, in epoch milliseconds, on XO's clock. Use it to select this run's backup log, for example `start:>={{ outputs.<task>.runStart }}` in a `GetBackupLogs` filter. Empty when XO's task could not be read."""
         )
         private final Long runStart;
 
         @Schema(
             title = "Backup log id",
-            description = "Id of the backup log, set when the outcome was read from the backup log. Read other logs with `GetBackupLogs`."
+            description = """
+                Id of the backup log, set when the outcome was read from the backup log. Read other logs with `GetBackupLogs`."""
         )
         private final String backupLogId;
     }

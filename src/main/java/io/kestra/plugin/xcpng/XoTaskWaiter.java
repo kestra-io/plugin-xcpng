@@ -83,11 +83,11 @@ public final class XoTaskWaiter {
                 );
             }
 
-            client.apiClient().setReadTimeout(remaining.compareTo(MAX_POLL) < 0 ? remaining : MAX_POLL);
+            var pollTimeout = remaining.compareTo(MAX_POLL) < 0 ? remaining : MAX_POLL;
 
             XoActions.Reply reply;
             try {
-                reply = XoActions.checked(XoActions.send(client, "GET", "/tasks/" + ApiClient.urlEncode(taskId) + "?wait=true", null));
+                reply = XoActions.checked(XoActions.send(client, "GET", "/tasks/" + ApiClient.urlEncode(taskId) + "?wait=true", null, pollTimeout));
                 connectionFailures = 0;
             } catch (ApiException e) {
                 // the in-flight poll dies with a kill: that is not a connection failure to retry

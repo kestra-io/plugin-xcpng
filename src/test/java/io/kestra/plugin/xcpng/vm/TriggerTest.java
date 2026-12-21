@@ -1,6 +1,9 @@
 package io.kestra.plugin.xcpng.vm;
 
 import io.kestra.core.models.triggers.TriggerEvaluationResult;
+import io.kestra.core.storages.kv.KVEntry;
+import io.kestra.core.storages.kv.KVStore;
+import io.kestra.core.storages.kv.KVValueAndMetadata;
 import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
 import io.kestra.plugin.xcpng.XoStubServer.Response;
@@ -8,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -245,6 +249,67 @@ class TriggerTest extends AbstractXoStubTest {
 
         assertThat(afterEdit.isPresent(), is(false));
         assertThat(summary(changed), contains("UPDATE:vm-1"));
+    }
+
+    private static KVStore kv(TriggerContextHolder holder) throws Exception {
+        return holder.conditionContext().getRunContext().namespaceKv(holder.triggerContext().getNamespace());
+    }
+
+    // the namespace is shared by every test of this class: pick the key of this trigger
+    private static String stateKey(TriggerContextHolder holder, KVStore kv) throws Exception {
+        var triggerId = holder.triggerContext().getTriggerId();
+        return kv.list().stream().map(KVEntry::key).filter(key -> key.endsWith("_" + triggerId.length() + "_" + triggerId)).findFirst().orElseThrow();
+    }
+
+    // the KV store does not refresh an entry's metadata on overwrite, so a marker added to the stored value shows whether a poll rewrote it
+    @SuppressWarnings("unchecked")
+    private static void mark(TriggerContextHolder holder) throws Exception {
+        var kv = kv(holder);
+        var key = stateKey(holder, kv);
+        var state = new HashMap<>((Map<String, Object>) kv.getValue(key).orElseThrow().value());
+        state.put("marker", true);
+        kv.put(key, new KVValueAndMetadata(null, state));
+    }
+
+    private static boolean isMarked(TriggerContextHolder holder) throws Exception {
+        var kv = kv(holder);
+        return ((Map<?, ?>) kv.getValue(stateKey(holder, kv)).orElseThrow().value()).containsKey("marker");
+    }
+
+    @Test
+    void an_unchanged_poll_does_not_rewrite_the_state_but_a_change_and_a_signature_change_do() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(vm("vm-1", "web-01", "Running")));
+
+        mark(holder);
+        poll(trigger, holder, vmList(vm("vm-1", "web-01", "Running")));
+        var markedAfterUnchanged = isMarked(holder);
+
+        poll(trigger, holder, vmList(vm("vm-1", "web-01", "Halted")));
+        var markedAfterChange = isMarked(holder);
+
+        mark(holder);
+        var edited = Trigger.builder().id(trigger.getId()).type(Trigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
+            .fields(prop(List.of("name_label"))).build();
+        poll(edited, holder, vmList(vm("vm-1", "web-01", "Halted")));
+
+        assertThat(markedAfterUnchanged, is(true));
+        assertThat(markedAfterChange, is(false));
+        assertThat(isMarked(holder), is(false));
+    }
+
+    @Test
+    void a_change_hidden_by_the_event_type_filter_still_advances_the_stored_state() throws Exception {
+        var trigger = trigger().eventType(prop(List.of(Trigger.EventType.ADD))).build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(vm("vm-1", "web-01", "Running")));
+        mark(holder);
+
+        var hidden = poll(trigger, holder, vmList(vm("vm-1", "web-01", "Halted")));
+
+        assertThat(hidden.isPresent(), is(false));
+        assertThat(isMarked(holder), is(false));
     }
 
     @Test
