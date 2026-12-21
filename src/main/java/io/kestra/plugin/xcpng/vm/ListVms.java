@@ -41,7 +41,11 @@ import tech.vates.xenorchestra.client.ApiException;
                     url: https://xo.example.org
                     token: "{{ secret('XO_TOKEN') }}"
                     filter: "power_state:Running"
-                    fields: id,name_label,power_state,addresses
+                    fields:
+                      - id
+                      - name_label
+                      - power_state
+                      - addresses
                 """
         )
     }

@@ -45,7 +45,10 @@ import org.apache.commons.lang3.StringUtils;
                     url: https://xo.example.org
                     token: "{{ secret('XO_TOKEN') }}"
                     jobType: VM
-                    fields: id,name,mode
+                    fields:
+                      - id
+                      - name
+                      - mode
                 """
         )
     }

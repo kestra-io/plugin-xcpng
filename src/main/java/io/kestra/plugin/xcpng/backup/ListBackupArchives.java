@@ -7,6 +7,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoList;
 import io.kestra.plugin.xcpng.XoClient;
+import io.kestra.plugin.xcpng.XoLists;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -43,7 +44,8 @@ import java.util.List;
                     type: io.kestra.plugin.xcpng.backup.ListBackupArchives
                     url: https://xo.example.org
                     token: "{{ secret('XO_TOKEN') }}"
-                    backupRepository: 7ac3c3a6-3f6a-4f7a-9d0e-2f1f0a1b2c3d
+                    backupRepository:
+                      - 7ac3c3a6-3f6a-4f7a-9d0e-2f1f0a1b2c3d
                     limit: 50
                 """
         )
@@ -64,7 +66,7 @@ public class ListBackupArchives extends AbstractXoList {
 
     @Override
     protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception {
-        var repositories = runContext.render(backupRepository).asList(String.class);
+        var repositories = XoLists.render(runContext, backupRepository, String.class, "backupRepository");
         var response = client.backupArchives().getBackupArchives(repositories.isEmpty() ? null : repositories, fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }

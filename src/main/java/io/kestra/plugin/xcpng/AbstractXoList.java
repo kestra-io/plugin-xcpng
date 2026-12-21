@@ -14,6 +14,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import org.apache.commons.lang3.StringUtils;
 import tech.vates.xenorchestra.client.ApiException;
 
 import java.io.IOException;
@@ -36,7 +37,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
     @Schema(
         title = "Fields to return",
         description = """
-            XO fields to return for each object, as a YAML list or a comma-separated string, for example `[id, name_label, power_state]`. Always set it on large \
+            XO fields to return for each object, as a YAML list, for example `[id, name_label, power_state]`. Always set it on large \
             estates: without `fields` XO only lists resource URIs. Only fields known to the XO SDK model are returned."""
     )
     @PluginProperty(group = "processing")
@@ -79,7 +80,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     @Override
     public ListOutput run(RunContext runContext) throws Exception {
-        var rFields = runContext.render(fields).asList(String.class).stream()
+        var rFields = XoLists.render(runContext, fields, String.class, "fields").stream()
             .flatMap(entry -> Arrays.stream(entry.split(",")))
             .map(String::trim)
             .filter(field -> !field.isEmpty())
@@ -102,7 +103,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
         try {
             fetched = fetch(runContext, client, effectiveFields, rFilter, rFetchLimit);
         } catch (ApiException e) {
-            throw XoErrors.translate("list", e);
+            throw XoErrors.translate("list", e, StringUtils.isNotBlank(rFilter));
         }
         var items = XoItems.toItems(fetched, client.apiClient().getObjectMapper());
         runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());

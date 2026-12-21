@@ -7,6 +7,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.VoidOutput;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.xcpng.XoLists;
 import io.kestra.plugin.xcpng.AbstractXoTask;
 import io.kestra.plugin.xcpng.XoErrors;
 import io.kestra.plugin.xcpng.XoStrictConversion;
@@ -119,10 +120,10 @@ public class UpdateVm extends AbstractXoTask implements RunnableTask<VoidOutput>
         if (!mapper.convertValue(body, Map.class).isEmpty()) {
             XoErrors.run("update VM " + rVmId, () -> client.vms().updateVm(rVmId, body));
         }
-        for (var tag : runContext.render(addTags).asList(String.class)) {
+        for (var tag : XoLists.render(runContext, addTags, String.class, "addTags")) {
             XoErrors.run("add tag to VM " + rVmId, () -> client.vms().putVmTag(rVmId, tag));
         }
-        for (var tag : runContext.render(removeTags).asList(String.class)) {
+        for (var tag : XoLists.render(runContext, removeTags, String.class, "removeTags")) {
             XoErrors.run("remove tag from VM " + rVmId, () -> client.vms().deleteVmTag(rVmId, tag));
         }
         runContext.logger().info("Updated VM {}", rVmId);

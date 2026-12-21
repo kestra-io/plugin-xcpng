@@ -51,7 +51,12 @@ import java.util.List;
                     url: https://xo.example.org
                     token: "{{ secret('XO_TOKEN') }}"
                     filter: "status:failure"
-                    fields: id,jobId,status,start,end
+                    fields:
+                      - id
+                      - jobId
+                      - status
+                      - start
+                      - end
                     limit: 20
                 """
         ),

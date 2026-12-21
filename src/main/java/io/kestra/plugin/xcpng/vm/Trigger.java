@@ -24,6 +24,7 @@ import io.kestra.plugin.xcpng.XoConnection;
 import io.kestra.plugin.xcpng.XoConnectionInterface;
 import io.kestra.plugin.xcpng.XoErrors;
 import io.kestra.plugin.xcpng.XoItems;
+import io.kestra.plugin.xcpng.XoLists;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
@@ -179,7 +180,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(
         title = "Fields to watch",
         description = """
-            XO fields to fetch and compare, as a YAML list or a comma-separated string. `id` is always added. A VM is reported as updated when one of these fields changes. \
+            XO fields to fetch and compare, as a YAML list. `id` is always added. A VM is reported as updated when one of these fields changes. \
             Defaults to `id`, `name_label` and `power_state`."""
     )
     @PluginProperty(group = "processing")
@@ -217,7 +218,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var rNameRegex = runContext.render(nameRegex).as(String.class).orElse(null);
         var namePattern = compileNamePattern(rNameRegex);
         var rFilter = runContext.render(filter).as(String.class).orElse(null);
-        var rEventTypes = Set.copyOf(runContext.render(eventType).asList(EventType.class));
+        var rEventTypes = Set.copyOf(XoLists.render(runContext, eventType, EventType.class, "eventType"));
         var rEmitOnFirstRun = runContext.render(emitOnFirstRun).as(Boolean.class).orElse(false);
 
         var fetched = new LinkedHashSet<>(requested);
@@ -228,7 +229,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var client = XoClientFactory.create(XoConnection.of(runContext, this));
         // raw JSON: the typed SDK Vm model drops the fields it does not define, so a change to one would go unseen
         var items = XoItems.toItems(
-            XoErrors.call("list VMs", () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
+            XoErrors.call("list VMs", StringUtils.isNotBlank(rFilter), () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
             client.apiClient().getObjectMapper()
         );
         var current = watchedVms(items, requested, namePattern, logger);
@@ -258,7 +259,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     }
 
     private List<String> requestedFields(RunContext runContext) throws Exception {
-        var rFields = runContext.render(fields).asList(String.class).stream()
+        var rFields = XoLists.render(runContext, fields, String.class, "fields").stream()
             .flatMap(entry -> Arrays.stream(entry.split(",")))
             .map(String::trim)
             .filter(field -> !field.isEmpty())
