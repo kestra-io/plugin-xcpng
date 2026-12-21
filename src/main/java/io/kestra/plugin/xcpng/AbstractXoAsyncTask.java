@@ -66,15 +66,15 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     protected XoTaskResult await(RunContext runContext, XoClient client, String taskId) throws Exception {
         var wait = runContext.render(waitForCompletion).as(Boolean.class).orElse(true);
         var rTimeout = renderedWaitTimeout(runContext);
-        return guarded(runContext, client, taskId, waiter -> wait ? waiter.await(taskId, rTimeout) : XoTaskResult.pending(taskId));
+        return guarded(runContext, client, taskId, "Xen Orchestra task {} started", waiter -> wait ? waiter.await(taskId, rTimeout) : XoTaskResult.pending(taskId));
     }
 
     /**
      * Waits for a task to end without judging its status, so that the caller can build its own error message.
-     * A kill while waiting aborts this task.
+     * A kill while waiting aborts this task. It is for a task the plugin did not create itself, hence the log wording.
      */
     protected XoTaskResult awaitEnded(RunContext runContext, XoClient client, String taskId, Duration timeout) throws Exception {
-        return guarded(runContext, client, taskId, waiter -> waiter.awaitEnd(taskId, timeout));
+        return guarded(runContext, client, taskId, "Waiting for Xen Orchestra task {}", waiter -> waiter.awaitEnd(taskId, timeout));
     }
 
     @FunctionalInterface
@@ -82,12 +82,12 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
         XoTaskResult run(XoTaskWaiter waiter) throws Exception;
     }
 
-    private XoTaskResult guarded(RunContext runContext, XoClient client, String taskId, Waiting waiting) throws Exception {
+    private XoTaskResult guarded(RunContext runContext, XoClient client, String taskId, String logMessage, Waiting waiting) throws Exception {
         var logger = runContext.logger();
         if (taskId == null || taskId.isBlank()) {
             throw new IllegalStateException("Xen Orchestra did not return a task id for this action, so there is nothing to wait for.");
         }
-        logger.info("Xen Orchestra task {} started", taskId);
+        logger.info(logMessage, taskId);
 
         // the once-guard keeps a kill() racing with the check below from aborting twice
         var aborted = new AtomicBoolean(false);

@@ -39,7 +39,7 @@ import java.util.Map;
         `backupTaskId` or `backupLogId` identify the backup, and `status` is the backup status.
 
         With `waitForCompletion: false`, only the schedule run task id is returned and its status is `pending`: it says nothing about the backup. Read the outcome later with `GetBackupLogs` \
-        (for example `filter: "scheduleId:<id> status:failure"`), because `WaitForTask` on that `taskId` only waits for the schedule run task. \
+        because `WaitForTask` on that `taskId` only waits for the schedule run task. Filter the logs on `scheduleId:<id>` and take the last one: XO lists logs oldest first, so `limit: 1` would return the oldest log of the schedule, not this run. \
         Backups often take longer than other actions, so `waitTimeout` defaults to 2 hours. Killing the Kestra task asks XO to abort the backup.
 
         Required XO permission: the right to run the backup job and its schedule."""
@@ -77,7 +77,7 @@ import java.util.Map;
                 """
         ),
         @Example(
-            title = "Start a backup without waiting, then read its logs",
+            title = "Start a backup without waiting, then read its latest log",
             full = true,
             code = """
                 id: xcpng_backup_then_logs
@@ -100,7 +100,15 @@ import java.util.Map;
                     url: https://xo.example.org
                     token: "{{ secret('XO_TOKEN') }}"
                     filter: "scheduleId:3d7a0a1e-8a43-4a63-b1d3-5b8e3f0a9c11"
-                    limit: 1
+                    fields:
+                      - id
+                      - status
+                      - start
+                      - end
+
+                  - id: latest
+                    type: io.kestra.plugin.core.log.Log
+                    message: "Latest backup log of the schedule: {{ outputs.logs.items | last }}"
                 """
         )
     }
