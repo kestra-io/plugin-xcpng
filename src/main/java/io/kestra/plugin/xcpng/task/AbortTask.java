@@ -30,7 +30,7 @@ import java.time.Duration;
 @Schema(
     title = "Abort a Xen Orchestra task",
     description = """
-        Asks Xen Orchestra to abort a running task, then waits for it to settle. The task succeeds only when the XO task ends as `interrupted`. XO may ignore aborts on some REST API actions (for example a full VM copy): the XO task then keeps running or ends as `success`, and this task fails to say so.
+        Asks Xen Orchestra to abort a running task, then waits for it to settle. The task succeeds only when the XO task ends as `interrupted`, and fails at once when the XO task had already ended. XO may ignore aborts on some REST API actions (for example a full VM copy): the XO task then keeps running or ends as `success`, and this task fails to say so.
 
         Required XO permission: write access to the task."""
 )
@@ -73,12 +73,20 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<AbortTask.
         var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(1));
 
         var client = connect(runContext);
+        var waiter = new XoTaskWaiter(client, runContext.logger());
         try {
+            // XO accepts an abort on a task that already ended and leaves its status unchanged
+            var current = waiter.status(rTaskId);
+            if (XoTaskWaiter.isEnded(current)) {
+                throw new IllegalStateException(
+                    "Xen Orchestra task '" + rTaskId + "' already ended as '" + current + "' before the abort request, so there is nothing to abort."
+                );
+            }
             client.tasks().abortTask(rTaskId, null);
         } catch (ApiException e) {
             if (e.getCode() == 404 || e.getCode() == 409) {
                 throw new IllegalStateException(
-                    "Xen Orchestra task '" + rTaskId + "' cannot be aborted (HTTP " + e.getCode() + "): it has probably already ended and been purged, or the id is wrong."
+                    "Xen Orchestra task '" + rTaskId + "' cannot be aborted (HTTP " + e.getCode() + "): the id is wrong, or the task ended and was purged."
                 );
             }
             throw XoErrors.translate("abort task " + rTaskId, e);
@@ -87,7 +95,7 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<AbortTask.
 
         XoTaskResult result;
         try {
-            result = new XoTaskWaiter(client, runContext.logger()).awaitEnd(rTaskId, rTimeout);
+            result = waiter.awaitEnd(rTaskId, rTimeout);
         } catch (XoTaskWaiter.TimeoutException e) {
             throw new IllegalStateException(
                 "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it is still running after " + rTimeout
@@ -97,7 +105,7 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<AbortTask.
         if (!"interrupted".equals(result.status())) {
             throw new IllegalStateException(
                 "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it ended as '" + result.status()
-                    + "': XO did not honor the abort (it ignores it on some REST API actions), so the action completed or failed on its own."
+                    + "': XO did not honor the abort (it ignores it on some REST API actions), or the task finished before the abort took effect."
             );
         }
         return Output.builder().taskId(rTaskId).status(result.status()).build();

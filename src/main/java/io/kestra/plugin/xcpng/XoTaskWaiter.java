@@ -55,6 +55,15 @@ public final class XoTaskWaiter {
         return result;
     }
 
+    public static boolean isEnded(String status) {
+        return status.equals("success") || status.equals("failure") || status.equals("interrupted");
+    }
+
+    public String status(String taskId) throws ApiException {
+        var reply = XoActions.checked(XoActions.send(client, "GET", "/tasks/" + ApiClient.urlEncode(taskId), null));
+        return XoActions.parse(client, reply.body()).path("status").asText(XoTaskResult.PENDING);
+    }
+
     /**
      * Waits for any terminal status (success, failure or interrupted) and returns it.
      */
@@ -93,7 +102,7 @@ public final class XoTaskWaiter {
             var status = json.path("status").asText(XoTaskResult.PENDING);
             var result = json.hasNonNull("result") ? client.apiClient().getObjectMapper().convertValue(json.get("result"), Object.class) : null;
 
-            if (status.equals("success") || status.equals("failure") || status.equals("interrupted")) {
+            if (isEnded(status)) {
                 return new XoTaskResult(taskId, status, result);
             }
             logger.debug("XO task {} is still {}", taskId, status);

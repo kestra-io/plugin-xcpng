@@ -72,4 +72,4 @@ Their outputs always include `taskId` and `status` (`success`, or `pending` with
 ### `task`
 
 - `WaitForTask`: waits for an XO `taskId`.
-- `AbortTask`: asks XO to abort an XO `taskId`.
+- `AbortTask`: asks XO to abort a running XO `taskId` and fails if XO does not end it as `interrupted`.

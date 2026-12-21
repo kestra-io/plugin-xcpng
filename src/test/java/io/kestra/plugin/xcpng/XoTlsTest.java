@@ -43,7 +43,9 @@ class XoTlsTest {
         var server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(context));
         server.createContext("/", exchange -> {
-            var body = "{\"id\":\"t1\",\"status\":\"interrupted\"}".getBytes();
+            // a plain read is AbortTask's pre-check (still running), a long-poll read its wait (aborted)
+            var status = exchange.getRequestURI().getQuery() == null ? "pending" : "interrupted";
+            var body = ("{\"id\":\"t1\",\"status\":\"" + status + "\"}").getBytes();
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(202, body.length);
             exchange.getResponseBody().write(body);

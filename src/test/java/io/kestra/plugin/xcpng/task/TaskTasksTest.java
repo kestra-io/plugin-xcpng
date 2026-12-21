@@ -1,11 +1,13 @@
 package io.kestra.plugin.xcpng.task;
 
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
+import io.kestra.plugin.xcpng.XoStubServer.Request;
 import io.kestra.plugin.xcpng.XoStubServer.Response;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -72,7 +74,7 @@ class TaskTasksTest extends AbstractXoStubTest {
     @Test
     void abort_task_succeeds_when_the_xo_task_ends_interrupted() throws Exception {
         stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
-            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "interrupted", "{}")));
+            .on("GET", "/tasks/t1", runningThenEnds("interrupted", "{}"));
 
         var output = abort().build().run(runContext());
 
@@ -84,7 +86,7 @@ class TaskTasksTest extends AbstractXoStubTest {
     @Test
     void abort_task_fails_when_xo_ignored_the_abort_and_the_task_succeeded() {
         stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
-            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "success", "\"vm-copy\"")));
+            .on("GET", "/tasks/t1", runningThenEnds("success", "\"vm-copy\""));
 
         var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
 
@@ -96,7 +98,7 @@ class TaskTasksTest extends AbstractXoStubTest {
     @Test
     void abort_task_fails_when_the_xo_task_ended_in_failure() {
         stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
-            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "failure", "{\"message\":\"boom\"}")));
+            .on("GET", "/tasks/t1", runningThenEnds("failure", "{\"message\":\"boom\"}"));
 
         var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
 
@@ -106,7 +108,7 @@ class TaskTasksTest extends AbstractXoStubTest {
     @Test
     void abort_task_fails_when_the_xo_task_is_still_running_at_the_timeout() {
         stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
-            .on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "pending", "{}")));
+            .on("GET", "/tasks/t1", runningThenEnds("pending", "{}"));
 
         var e = assertThrows(IllegalStateException.class, () -> abort().waitTimeout(prop(Duration.ofSeconds(1))).build().run(runContext()));
 
@@ -115,12 +117,29 @@ class TaskTasksTest extends AbstractXoStubTest {
     }
 
     @Test
-    void abort_task_reports_a_task_that_already_ended() {
-        stub.on("POST", "/tasks/t1/actions/abort", Response.json(404, "{\"error\":\"no such task\"}"));
+    void abort_task_does_not_abort_a_task_that_already_ended() {
+        stub.on("GET", "/tasks/t1", Response.json(200, taskJson("t1", "success", "{}")));
 
         var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
 
-        assertThat(e.getMessage(), containsString("already ended"));
-        assertThat(e.getMessage(), containsString("'t1'"));
+        assertThat(e.getMessage(), containsString("'t1' already ended as 'success'"));
+        assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(0));
+    }
+
+    @Test
+    void abort_task_reports_an_unknown_task() {
+        stub.on("GET", "/tasks/t1", Response.json(404, "{\"error\":\"no such task\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> abort().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("'t1' cannot be aborted (HTTP 404)"));
+        assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(0));
+    }
+
+    // the plain read before the abort sees a running task, the long-poll after it sees the final status
+    private static Function<Request, Response> runningThenEnds(String status, String resultJson) {
+        return request -> request.query() != null && request.query().contains("wait=true")
+            ? Response.json(200, taskJson("t1", status, resultJson))
+            : Response.json(200, taskJson("t1", "pending", "{}"));
     }
 }
