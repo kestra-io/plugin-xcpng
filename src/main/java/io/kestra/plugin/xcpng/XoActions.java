@@ -83,9 +83,14 @@ public final class XoActions {
             query.add("limit=" + limit.longValue());
         }
 
-        var json = parseBody(client, checked(send(client, "GET", path + "?" + String.join("&", query), null)), "a JSON list");
+        return getList(client, path + "?" + String.join("&", query));
+    }
+
+    // a JSON array answered by an endpoint that takes no `fields`, such as a pool's missing patches
+    public static List<Object> getList(XoClient client, String pathAndQuery) throws ApiException {
+        var json = parseBody(client, checked(send(client, "GET", pathAndQuery, null)), "a JSON list");
         if (!json.isArray()) {
-            throw new IllegalStateException("Unexpected response from Xen Orchestra for " + path + ": expected a JSON list but got " + json.getNodeType() + ".");
+            throw new IllegalStateException("Unexpected response from Xen Orchestra for " + StringUtils.substringBefore(pathAndQuery, "?") + ": expected a JSON list but got " + json.getNodeType() + ".");
         }
         return client.apiClient().getObjectMapper().convertValue(json, new TypeReference<List<Object>>() {
         });

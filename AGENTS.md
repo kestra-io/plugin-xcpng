@@ -3,7 +3,7 @@
 ## What
 
 - Manages XCP-ng virtual machines through Xen Orchestra (XO) and its REST API (`/rest/v0`), in the `io.kestra.plugin.xcpng` package tree.
-- Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate, the polling `Trigger` and the SSE `RealtimeTrigger`), `snapshot` (create, list, delete, revert), `template` (list, delete), `backup` (list jobs, run a schedule, read logs, list archives) and `task` (wait for or abort an XO task).
+- Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate, the polling `Trigger` and the SSE `RealtimeTrigger`), `snapshot` (create, list, delete, revert), `template` (list, delete), `backup` (list jobs, run a schedule, read logs, list archives), `pool` (list, missing patches, rolling update), `host` (list, enable, disable) and `task` (wait for or abort an XO task).
 - Requires Kestra 2.0.0 or later (Java 25), because the XO SDK ships Java 25 bytecode, and Xen Orchestra 6.11.0 or later (REST API 0.43.1), the version the plugin was validated against.
 
 ## Why
@@ -17,7 +17,7 @@
 Single-module plugin. Source packages under `io.kestra.plugin`:
 
 - `xcpng`: connection, client factory, task waiting and base classes (no task or trigger lives in the root package).
-- `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.backup`, `xcpng.task`: the tasks and the VM triggers.
+- `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.backup`, `xcpng.pool`, `xcpng.host`, `xcpng.task`: the tasks and the VM triggers.
 
 The client is the official generated SDK `tech.vates:xenorchestra-generated-sdk` (package `tech.vates.xenorchestra.client`). Jackson is excluded from the SDK dependency because Kestra core provides it. The SDK types clone and snapshot as `void`, drops the 202 body, and mis-deserializes the `create_vm` answer, so `XoActions` posts those actions over the SDK's own HTTP client and reads the XO task id from the `{"taskId"}` body first, with the `Location` header as a fallback. `XoTaskWaiter` also reads tasks as raw JSON, because the task `result` can be an object or a plain id. Backup logs (`/backup-logs`) and all backup jobs (`/backup-jobs`, `jobType` becomes a `type` filter) are also read as raw JSON through `XoActions.getCollection` / `getObject`: the SDK models cannot deserialize the nested `tasks` of a backup log nor the `/backup-jobs` union.
 
@@ -28,13 +28,15 @@ Credentials: `token` (preferred) or `username` with `password`, never both. `ins
 ### Key Plugin Classes
 
 - `io.kestra.plugin.xcpng.AbstractXoTask`: connection properties (`url`, `token`, `username`, `password`, `insecure`).
-- `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout` (`defaultWaitTimeout()` is 30 minutes, overridden to 2 hours by `RunBackupJob`), and on `kill()` asks XO to abort the XO task on a virtual thread (`kill()` returns at once, the run waits a bounded time for it before closing the client), reading the abort task: a refusal is a WARN, and a success only means XO recorded the request (XO does not stop a running backup).
+- `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout` (`defaultWaitTimeout()` is 30 minutes, overridden to 2 hours by `RunBackupJob` and 6 hours by `pool.RollingUpdate`), and on `kill()` asks XO to abort the XO task on a virtual thread (`kill()` returns at once, the run waits a bounded time for it before closing the client), reading the abort task: a refusal is a WARN, and a success only means XO recorded the request (XO does not stop a running backup).
 - `io.kestra.plugin.xcpng.AbstractXoList`: `fields`, `filter`, `limit` and `fetchType` for the `List*` and `GetBackupLogs` tasks; subclasses implement `fetch(RunContext, XoClient, ...)`.
 - `io.kestra.plugin.xcpng.XoActions`: raw POST and GET helpers (task id from body, then `Location`).
 - `io.kestra.plugin.xcpng.XoTaskWaiter`: long-polls `GET /tasks/{id}?wait=true`.
 - `io.kestra.plugin.xcpng.XoConnection` / `XoClientFactory`: validate the properties and build the SDK client.
 - `io.kestra.plugin.xcpng.XoErrors`: maps SDK exceptions to actionable messages.
 - `io.kestra.plugin.xcpng.vm.*`, `snapshot.*`, `template.*`, `task.WaitForTask`, `task.AbortTask`: the tasks.
+- `io.kestra.plugin.xcpng.pool.ListPools`, `host.ListHosts`: `AbstractXoList` over `GET /pools` and `GET /hosts`, read as raw JSON because the typed models drop fields. `pool.GetMissingPatches` (`poolId`, `GET /pools/{id}/missing_patches`, raw JSON: the SDK model is a union of the XCP-ng and XenServer shapes).
+- `io.kestra.plugin.xcpng.pool.RollingUpdate` (`poolId`, `POST /pools/{id}/actions/rolling_update`): async task with a 6 hour `defaultWaitTimeout()`, because XO disables, patches and reboots the hosts one at a time. `host.AbstractHostAction` (`hostId`) is the base of `host.EnableHost` and `host.DisableHost` (`evacuate`, `force`), which post `actions/enable|disable` through `XoActions.postForTaskId` and wait for the XO task.
 - `io.kestra.plugin.xcpng.backup.ListBackupJobs` (`jobType` VM, MIRROR, METADATA, ALL), `RunBackupJob` (by `scheduleId`, `POST /schedules/{id}/actions/run`, then waits for the separate `backup run` task found by `BackupRuns`, or the backup log), `GetBackupLogs` (`logId`, or a list), `ListBackupArchives` (`backupRepository`).
 - `io.kestra.plugin.xcpng.vm.AbstractVmTrigger`: connection and watch properties (`filter`, `fields`, `nameRegex`, `eventType`) shared by both VM triggers, with the `EventType` enum and the `Change` output item. `VmWatch` holds the rendered watch settings, the fetch of the watched VMs and the diff by VM id (`Trigger` and `RealtimeTrigger` both use it).
 - `io.kestra.plugin.xcpng.vm.Trigger`: polling trigger on `GET /vms`. It diffs by VM id against the previous poll kept in the namespace KV store (key `xcpng_vm_trigger_<len>_<flowId>_<len>_<triggerId>`), compares only the requested `fields`, and fires on `ADD`, `UPDATE` and `REMOVE`.
@@ -46,7 +48,8 @@ Credentials: `token` (preferred) or `username` with `password`, never both. `ins
 ```
 plugin-xcpng/
 ├── src/main/java/io/kestra/plugin/xcpng/        helpers and base classes
-│   ├── vm/ snapshot/ template/ backup/ task/    tasks and the VM trigger
+│   ├── vm/ snapshot/ template/ backup/          tasks and the VM triggers
+│   ├── pool/ host/ task/                        tasks
 ├── src/main/resources/                          doc, icons, metadata
 ├── src/test/java/io/kestra/plugin/xcpng/        tests (XoStubServer is a JDK HttpServer stub)
 ├── docker-compose-ci.yml                        xo-api-sim simulator, pinned
@@ -65,7 +68,7 @@ plugin-xcpng/
 - Do not set a global JVM TLS property; TLS relaxation stays scoped to the task's client.
 - Tasks stay stateless: build the SDK client in `run()`, keep nothing between runs. The polling trigger keeps its previous poll in the namespace KV store only; the realtime trigger keeps its state for the life of the listener and frees the stream on stop and kill.
 - `type` is the task class in Kestra: a property selecting a kind of object is named after it (`jobType`), and an object id never uses `id` (`logId`, `scheduleId`).
-- The simulator covers no backup endpoint and no `/events` route (`xo-api-sim` 0.4.0 excludes it, despite its README): backup tasks and the realtime trigger are tested on `XoStubServer` (`XoEventsStub` fakes the event stream) and need validation on a real XO before release.
+- The simulator covers no backup endpoint, no `/events` route (`xo-api-sim` 0.4.0 excludes it, despite its README) and answers `501` to every action and to `missing_patches`: backup tasks, the realtime trigger, `GetMissingPatches`, `RollingUpdate`, `EnableHost` and `DisableHost` are tested on `XoStubServer` (`XoEventsStub` fakes the event stream) and need validation on a real XO before release. Only `ListPools` and `ListHosts` run on the simulator (fixtures `pools.json` and `hosts.json`).
 
 ## References
 

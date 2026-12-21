@@ -4,6 +4,8 @@ import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
+import io.kestra.plugin.xcpng.host.ListHosts;
+import io.kestra.plugin.xcpng.pool.ListPools;
 import io.kestra.plugin.xcpng.snapshot.CreateVmSnapshot;
 import io.kestra.plugin.xcpng.snapshot.ListVmSnapshots;
 import io.kestra.plugin.xcpng.template.ListTemplates;
@@ -114,5 +116,30 @@ class XoSimTest {
 
         assertThat(output.getSize(), is(1));
         assertThat(output.getItems().getFirst().get("name_label"), is("web-01-snap"));
+    }
+
+    @Test
+    void list_pools() throws Exception {
+        var output = ListPools.builder().id(IdUtils.create()).type(ListPools.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
+            .run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getSize(), is(2));
+        assertThat(output.getItems().stream().map(item -> item.get("name_label")).toList(), containsInAnyOrder("pool-01", "pool-02"));
+        assertThat(output.getItems().getFirst().keySet(), containsInAnyOrder("id", "name_label", "name_description", "master", "HA_enabled"));
+    }
+
+    @Test
+    void list_hosts_filtered_on_the_server() throws Exception {
+        var all = ListHosts.builder().id(IdUtils.create()).type(ListHosts.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).build()
+            .run(runContextFactory.of(Map.of()));
+        var one = ListHosts.builder().id(IdUtils.create()).type(ListHosts.class.getName())
+            .url(Property.ofValue(SIM_URL)).token(Property.ofValue("any")).filter(Property.ofValue("name_label:node-02")).build()
+            .run(runContextFactory.of(Map.of()));
+
+        assertThat(all.getSize(), is(2));
+        assertThat(all.getItems().getFirst().get("enabled"), is(true));
+        assertThat(one.getItems().stream().map(item -> item.get("name_label")).toList(), containsInAnyOrder("node-02"));
     }
 }

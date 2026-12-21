@@ -43,7 +43,7 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     @Schema(
         title = "Maximum wait for the XO task",
         description = """
-            How long to wait for the XO task when `waitForCompletion` is `true`. Defaults to 30 minutes (2 hours for `RunBackupJob`). When it expires the Kestra task fails but the XO task \
+            How long to wait for the XO task when `waitForCompletion` is `true`. Defaults to 30 minutes (2 hours for `RunBackupJob`, 6 hours for `RollingUpdate`). When it expires the Kestra task fails but the XO task \
             keeps running: its `taskId` is logged. This is separate from the generic task `timeout`, which kills the Kestra task and asks XO to abort the XO task."""
     )
     @PluginProperty(group = "execution")

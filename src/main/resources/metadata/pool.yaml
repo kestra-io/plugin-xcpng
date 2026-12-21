@@ -1,0 +1,8 @@
+group: io.kestra.plugin.xcpng.pool
+name: "pool"
+title: "XCP-ng pool"
+description: "Tasks that list XCP-ng pools, read their missing patches and run a rolling update."
+body: "RollingUpdate disables, patches and reboots the hosts of a pool one after the other, migrating their VMs: run it in a maintenance window, after checking GetMissingPatches."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
