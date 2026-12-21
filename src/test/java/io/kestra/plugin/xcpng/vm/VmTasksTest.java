@@ -16,6 +16,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -367,6 +368,7 @@ class VmTasksTest extends AbstractXoStubTest {
         var one = ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).fetchType(prop(FetchType.FETCH_ONE)).build().run(rc);
         assertThat(one.getItem().get("id"), is("vm-1"));
         assertThat(one.getItems(), nullValue());
+        assertThat(stub.requests("GET", "/vms").getFirst().query(), matchesPattern(".*limit=1(\\.0)?(&.*)?$"));
 
         var stored = ListVms.builder().id(id()).type(ListVms.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).fetchType(prop(FetchType.STORE)).build().run(rc);
         assertThat(stored.getSize(), is(2));

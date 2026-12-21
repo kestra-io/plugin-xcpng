@@ -1,7 +1,7 @@
 package io.kestra.plugin.xcpng;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.kestra.core.serializers.JacksonMapper;
 import org.apache.commons.lang3.StringUtils;
 import tech.vates.xenorchestra.client.ApiException;
 
@@ -9,7 +9,6 @@ import javax.net.ssl.SSLException;
 import java.util.regex.Pattern;
 
 public final class XoErrors {
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern BAD_POWER_STATE = Pattern.compile("VM_BAD_POWER_STATE\\(([^)]*)\\)");
     private static final int MAX_DATA = 200;
 
@@ -55,9 +54,6 @@ public final class XoErrors {
         return new IllegalStateException(message.toString());
     }
 
-    /**
-     * Appends an explanation to the raw XAPI error codes users hit most, keeping the original text.
-     */
     public static String withXapiHint(String message) {
         if (message == null) {
             return null;
@@ -82,7 +78,7 @@ public final class XoErrors {
     static String singleLine(String body) {
         String text = null;
         try {
-            var json = JSON.readTree(body);
+            var json = JacksonMapper.ofJson().readTree(body);
             for (var field : new String[]{"message", "error"}) {
                 if (json.path(field).isTextual()) {
                     text = json.get(field).asText();

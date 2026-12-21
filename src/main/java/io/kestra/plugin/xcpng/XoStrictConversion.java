@@ -18,10 +18,6 @@ public final class XoStrictConversion {
     private XoStrictConversion() {
     }
 
-    /**
-     * @param property   name of the Kestra property being converted, used in the message
-     * @param fieldsHelp what the accepted keys are, e.g. "camelCase field names of the XO PATCH /vms/{id} body"
-     */
     public static <T> T convert(ObjectMapper sdkMapper, Object value, Class<T> type, String property, String fieldsHelp) {
         try {
             return sdkMapper.copy().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).convertValue(value, type);
@@ -33,12 +29,7 @@ public final class XoStrictConversion {
         }
     }
 
-    /**
-     * For the SDK's {@code anyOf} wrappers: their deserializer swallows the per-variant failures ("no match found"),
-     * so the keys are checked against the union of the variants' fields before converting.
-     *
-     * @param variants the wrapper's {@code schemas} values
-     */
+    // the anyOf deserializer swallows per-variant failures, so keys are checked against the union of the variants' fields
     public static <T> T convertAnyOf(
         ObjectMapper sdkMapper, Map<?, ?> value, Class<T> wrapper, Collection<Class<?>> variants, String property, String fieldsHelp
     ) {

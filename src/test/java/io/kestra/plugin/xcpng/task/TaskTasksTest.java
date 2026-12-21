@@ -76,11 +76,9 @@ class TaskTasksTest extends AbstractXoStubTest {
         stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
             .on("GET", "/tasks/t1", runningThenEnds("interrupted", "{}"));
 
-        var output = abort().build().run(runContext());
+        abort().build().run(runContext());
 
         assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(1));
-        assertThat(output.getTaskId(), is("t1"));
-        assertThat(output.getStatus(), is("interrupted"));
     }
 
     @Test

@@ -33,18 +33,12 @@ public final class XoTaskWaiter {
         this.pause = pause;
     }
 
-    /**
-     * Raised when the overall wait expires while the XO task is still running.
-     */
     public static final class TimeoutException extends IllegalStateException {
         TimeoutException(String message) {
             super(message);
         }
     }
 
-    /**
-     * Waits for a successful end: a failed or interrupted XO task throws.
-     */
     public XoTaskResult await(String taskId, Duration timeout) throws InterruptedException {
         var result = awaitEnd(taskId, timeout);
         if (!"success".equals(result.status())) {
@@ -64,9 +58,6 @@ public final class XoTaskWaiter {
         return XoActions.parse(client, reply.body()).path("status").asText(XoTaskResult.PENDING);
     }
 
-    /**
-     * Waits for any terminal status (success, failure or interrupted) and returns it.
-     */
     public XoTaskResult awaitEnd(String taskId, Duration timeout) throws InterruptedException {
         var deadline = System.nanoTime() + timeout.toNanos();
         var connectionFailures = 0;

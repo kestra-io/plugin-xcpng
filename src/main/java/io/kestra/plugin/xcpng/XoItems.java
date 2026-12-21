@@ -24,10 +24,7 @@ public final class XoItems {
     private XoItems() {
     }
 
-    /**
-     * The SDK models declare numbers as {@code Double}, so {@code 2} comes back as {@code 2.0}: turn whole numbers
-     * back into longs, at any depth.
-     */
+    // the SDK models declare numbers as Double, so 2 would come back as 2.0
     public static Object integral(Object value) {
         return switch (value) {
             case Double d when Double.isFinite(d) && d == Math.rint(d) && Math.abs(d) < MAX_EXACT -> (Object) d.longValue();

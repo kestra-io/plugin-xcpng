@@ -5,6 +5,7 @@ import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
+import io.kestra.core.models.tasks.VoidOutput;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoTask;
 import io.kestra.plugin.xcpng.XoErrors;
@@ -53,7 +54,7 @@ import java.time.Duration;
         )
     }
 )
-public class AbortTask extends AbstractXoTask implements RunnableTask<AbortTask.Output> {
+public class AbortTask extends AbstractXoTask implements RunnableTask<VoidOutput> {
     @Schema(title = "XO task id", description = "Id of the Xen Orchestra task to abort.")
     @NotNull
     @PluginProperty(group = "main")
@@ -68,7 +69,7 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<AbortTask.
     private Property<Duration> waitTimeout = Property.ofValue(Duration.ofMinutes(1));
 
     @Override
-    public Output run(RunContext runContext) throws Exception {
+    public VoidOutput run(RunContext runContext) throws Exception {
         var rTaskId = runContext.render(taskId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'taskId' is required"));
         var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(1));
 
@@ -108,16 +109,6 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<AbortTask.
                     + "': XO did not honor the abort (it ignores it on some REST API actions), or the task finished before the abort took effect."
             );
         }
-        return Output.builder().taskId(rTaskId).status(result.status()).build();
-    }
-
-    @Builder
-    @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "XO task id", description = "Id of the Xen Orchestra task that was aborted.")
-        private final String taskId;
-
-        @Schema(title = "XO task status", description = "Final status of the XO task. Always `interrupted`: any other end state fails the Kestra task.")
-        private final String status;
+        return null;
     }
 }
