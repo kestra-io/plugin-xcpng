@@ -49,18 +49,21 @@ public final class XoStubServer implements AutoCloseable {
     }
 
     private final HttpServer server;
+    private final ExecutorService executor;
     private final Map<String, Function<Request, Response>> routes = new ConcurrentHashMap<>();
     private final List<Request> requests = new CopyOnWriteArrayList<>();
 
-    private XoStubServer(HttpServer server) {
+    private XoStubServer(HttpServer server, ExecutorService executor) {
         this.server = server;
+        this.executor = executor;
     }
 
     public static XoStubServer start() throws IOException {
         var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         // a handler that blocks (an XO that never answers) must not stall the other requests
-        server.setExecutor(Executors.newCachedThreadPool());
-        var stub = new XoStubServer(server);
+        var executor = Executors.newCachedThreadPool();
+        server.setExecutor(executor);
+        var stub = new XoStubServer(server, executor);
         server.createContext("/", stub::handle);
         server.start();
         return stub;
@@ -115,6 +118,6 @@ public final class XoStubServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
-        ((ExecutorService) server.getExecutor()).shutdownNow();
+        executor.shutdownNow();
     }
 }

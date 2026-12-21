@@ -5,6 +5,7 @@ import io.kestra.plugin.xcpng.vm.StartVm;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -13,6 +14,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
@@ -182,7 +184,11 @@ class XoAsyncBehaviorTest extends AbstractXoStubTest {
         var task = start().build();
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var run = executor.submit(() -> task.run(runContext()));
+            var runThread = new AtomicReference<Thread>();
+            var run = executor.submit(() -> {
+                runThread.set(Thread.currentThread());
+                return task.run(runContext());
+            });
             assertThat(waiting.await(10, TimeUnit.SECONDS), is(true));
 
             var startedAt = System.nanoTime();
@@ -191,8 +197,8 @@ class XoAsyncBehaviorTest extends AbstractXoStubTest {
             assertThat(Duration.ofNanos(System.nanoTime() - startedAt).toMillis(), lessThan(1000L));
 
             assertThat(abortReceived.await(10, TimeUnit.SECONDS), is(true));
-            // the abort is still in flight: the run must not have returned (and closed its client) yet
-            Thread.sleep(500);
+            // the abort is still in flight: the run must be parked in the bounded join, not returned (and closed its client)
+            assertThat(parkedInJoinAbort(runThread.get(), Duration.ofSeconds(10)), is(true));
             assertThat(run.isDone(), is(false));
 
             releaseAbort.countDown();
@@ -204,6 +210,17 @@ class XoAsyncBehaviorTest extends AbstractXoStubTest {
             releaseAbort.countDown();
             executor.shutdownNow();
         }
+    }
+
+    private static boolean parkedInJoinAbort(Thread thread, Duration timeout) throws InterruptedException {
+        var deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (Arrays.stream(thread.getStackTrace()).anyMatch(frame -> "joinAbort".equals(frame.getMethodName()))) {
+                return true;
+            }
+            Thread.sleep(20);
+        }
+        return false;
     }
 
     @Test
