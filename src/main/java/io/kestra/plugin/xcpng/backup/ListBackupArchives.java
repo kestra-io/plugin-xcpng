@@ -1,0 +1,71 @@
+package io.kestra.plugin.xcpng.backup;
+
+import io.kestra.core.models.annotations.Example;
+import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.xcpng.AbstractXoList;
+import io.kestra.plugin.xcpng.XoClient;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
+import lombok.experimental.SuperBuilder;
+
+import java.util.List;
+
+@SuperBuilder
+@ToString
+@EqualsAndHashCode
+@Getter
+@NoArgsConstructor
+@Schema(
+    title = "List backup archives",
+    description = """
+        Lists the VM backup archives found on the backup repositories, optionally only on some of them. Without `fields`, `id`, `backupRepository`, `mode`, `size`, `timestamp` and `vm` are returned. \
+        XO reads the repositories to build this list, so it can be slow on large repositories: narrow it with `backupRepository` or `filter`.
+
+        Required XO permission: read access to the backup repositories."""
+)
+@Plugin(
+    examples = {
+        @Example(
+            title = "List the archives of one backup repository",
+            full = true,
+            code = """
+                id: xcpng_list_backup_archives
+                namespace: company.team
+
+                tasks:
+                  - id: list
+                    type: io.kestra.plugin.xcpng.backup.ListBackupArchives
+                    url: https://xo.example.org
+                    token: "{{ secret('XO_TOKEN') }}"
+                    backupRepository: 7ac3c3a6-3f6a-4f7a-9d0e-2f1f0a1b2c3d
+                    limit: 50
+                """
+        )
+    }
+)
+public class ListBackupArchives extends AbstractXoList {
+    @Schema(
+        title = "Backup repository",
+        description = "Id of the backup repository to read, or a list of ids. Defaults to every repository."
+    )
+    @PluginProperty(group = "processing")
+    private Property<List<String>> backupRepository;
+
+    @Override
+    protected String defaultFields() {
+        return "id,backupRepository,mode,size,timestamp,vm";
+    }
+
+    @Override
+    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception {
+        var repositories = runContext.render(backupRepository).asList(String.class);
+        var response = client.backupArchives().getBackupArchives(repositories.isEmpty() ? null : repositories, fields, false, false, filter, limit);
+        return response == null ? null : response.getActualInstance();
+    }
+}

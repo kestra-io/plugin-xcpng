@@ -71,7 +71,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     protected abstract String defaultFields();
 
-    protected abstract Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException;
+    protected abstract Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception;
 
     protected String effectiveFilter(RunContext runContext, String renderedFilter) throws Exception {
         return renderedFilter;
@@ -98,10 +98,13 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
         double rFetchLimit = rFetchType == FetchType.FETCH_ONE ? 1 : rLimit;
 
         var client = connect(runContext);
-        var items = XoItems.toItems(
-            XoErrors.call("list", () -> fetch(client, effectiveFields, rFilter, rFetchLimit)),
-            client.apiClient().getObjectMapper()
-        );
+        Object fetched;
+        try {
+            fetched = fetch(runContext, client, effectiveFields, rFilter, rFetchLimit);
+        } catch (ApiException e) {
+            throw XoErrors.translate("list", e);
+        }
+        var items = XoItems.toItems(fetched, client.apiClient().getObjectMapper());
         runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
         if (rFetchType != FetchType.FETCH_ONE && items.size() >= rLimit) {
             runContext.logger().warn("The result reached the limit of {} objects and may be truncated: raise 'limit' to get more", rLimit);

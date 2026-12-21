@@ -37,12 +37,11 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     @Schema(
         title = "Maximum wait for the XO task",
         description = """
-            How long to wait for the XO task when `waitForCompletion` is `true`. Defaults to 30 minutes. When it expires the Kestra task fails but the XO task \
+            How long to wait for the XO task when `waitForCompletion` is `true`. Defaults to 30 minutes (2 hours for `RunBackupJob`). When it expires the Kestra task fails but the XO task \
             keeps running: its `taskId` is logged. This is separate from the generic task `timeout`, which kills the Kestra task and aborts the XO task."""
     )
-    @Builder.Default
     @PluginProperty(group = "execution")
-    private Property<Duration> waitTimeout = Property.ofValue(Duration.ofMinutes(30));
+    private Property<Duration> waitTimeout;
 
     @JsonIgnore
     @Getter(AccessLevel.NONE)
@@ -56,6 +55,10 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     @ToString.Exclude
     private final transient AtomicBoolean isKilled = new AtomicBoolean(false);
 
+    protected Duration defaultWaitTimeout() {
+        return Duration.ofMinutes(30);
+    }
+
     protected XoTaskResult await(RunContext runContext, XoClient client, String taskId) throws Exception {
         var logger = runContext.logger();
         if (taskId == null || taskId.isBlank()) {
@@ -64,7 +67,7 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
         logger.info("Xen Orchestra task {} started", taskId);
 
         var wait = runContext.render(waitForCompletion).as(Boolean.class).orElse(true);
-        var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(30));
+        var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(defaultWaitTimeout());
 
         // the once-guard keeps a kill() racing with the check below from aborting twice
         var aborted = new AtomicBoolean(false);

@@ -40,7 +40,7 @@ A non-admin token is limited by its XO ACLs and RBAC privileges. A `403` error m
 Starting, stopping, cloning, snapshotting or migrating a VM returns an XO task. Those tasks share two properties:
 
 - `waitForCompletion` (default `true`): wait until the XO task succeeds, and fail if it fails with the XO error message.
-- `waitTimeout` (default `PT30M`): maximum wait. When it expires the Kestra task fails but the XO task keeps running; its `taskId` is logged. This is separate from the generic `timeout` property of Kestra tasks, which kills the Kestra task and aborts the XO task.
+- `waitTimeout` (default `PT30M`, `PT2H` for `backup.RunBackupJob`): maximum wait. When it expires the Kestra task fails but the XO task keeps running; its `taskId` is logged. This is separate from the generic `timeout` property of Kestra tasks, which kills the Kestra task and aborts the XO task.
 
 Their outputs always include `taskId` and `status` (`success`, or `pending` with `waitForCompletion: false`). A failed or interrupted XO task fails the Kestra task. With `waitForCompletion: false` the task returns immediately and `task.WaitForTask` can pick the XO task up later. Killing a waiting Kestra task asks XO to abort the XO task.
 
@@ -69,7 +69,30 @@ Their outputs always include `taskId` and `status` (`success`, or `pending` with
 - `ListTemplates`: lists VM templates.
 - `DeleteTemplate`: deletes a template. XO refuses to delete its default templates.
 
+### `backup`
+
+Backups live in Xen Orchestra's own job engine: the plugin runs and reads them, it does not define them. Restoring a backup is not available in the XO REST API yet.
+
+- `ListBackupJobs`: lists backup jobs. `jobType` is `VM`, `MIRROR`, `METADATA` or `ALL` (default). The property is not called `type` because Kestra uses that name for the task class.
+- `RunBackupJob`: runs the backup job of a schedule (`scheduleId`) and waits for the XO task, like the other asynchronous actions. It fails when the XO task fails; kill aborts the XO task.
+- `GetBackupLogs`: reads one backup log with `logId`, or lists logs with `filter`, `fields`, `limit` and `fetchType`, for example `filter: "status:failure"`. Add `tasks` to `fields` to get the per-VM outcome.
+- `ListBackupArchives`: lists the VM backup archives, optionally only those of the `backupRepository` ids. XO reads the repositories to answer, so narrow it on large repositories.
+
+Backup logs and `ListBackupJobs` with `jobType: ALL` are read as raw JSON: the SDK models cannot hold the nested `tasks` of a log nor the union of job types. Their payloads are returned as XO sends them.
+
 ### `task`
 
 - `WaitForTask`: waits for an XO `taskId`.
 - `AbortTask`: asks XO to abort a running XO `taskId` and fails if XO does not end it as `interrupted`.
+
+## Triggers
+
+### `vm.Trigger`
+
+Polls `GET /vms` every `interval` (1 minute by default) and starts one execution with the VMs that changed since the previous poll. Properties: `filter` (XO live filter), `fields` (what to fetch and compare, `id`, `name_label` and `power_state` by default), `nameRegex` (searched in `name_label`), `eventType` (`ADD`, `UPDATE`, `REMOVE`, all by default) and `emitOnFirstRun` (`false` by default).
+
+- VMs are compared by id: a rename is an `UPDATE` when `name_label` is in `fields`, and nothing otherwise. Only the requested `fields` are compared.
+- The previous poll is kept in the namespace KV store under a key starting with `xcpng_vm_trigger_`, and advanced on every poll, even when no event matches `eventType`. The first poll records that baseline and does not fire. Changing `filter`, `fields` or `nameRegex` records a new baseline instead of reporting a difference.
+- A VM that stops matching `filter` or `nameRegex` is reported as `REMOVE`. A failed poll leaves the state untouched.
+- Outputs: `vms`, a list of `{id, eventType, vm}` where `vm` holds the watched fields (the last known ones for `REMOVE`), and `size`.
+- Polling cannot see a change that is undone between two polls. A realtime trigger is not available yet.

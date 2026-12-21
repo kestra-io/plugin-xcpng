@@ -68,7 +68,7 @@ public class ListVmSnapshots extends AbstractXoList {
     }
 
     @Override
-    protected Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException {
+    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws ApiException {
         var response = client.vms().getVmSnapshots(fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }

@@ -2,6 +2,7 @@ package io.kestra.plugin.xcpng.template;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoList;
 import io.kestra.plugin.xcpng.XoClient;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -50,7 +51,7 @@ public class ListTemplates extends AbstractXoList {
     }
 
     @Override
-    protected Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException {
+    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws ApiException {
         var response = client.vms().getVmTemplates(fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }
