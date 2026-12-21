@@ -150,6 +150,20 @@ class TriggerTest extends AbstractXoStubTest {
     }
 
     @Test
+    void a_field_unknown_to_the_sdk_model_is_watched_and_fires_an_update() throws Exception {
+        var trigger = trigger().fields(prop(List.of("some_xo_only_field"))).build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList("{\"id\":\"vm-1\",\"some_xo_only_field\":\"a\"}"));
+
+        var unchanged = poll(trigger, holder, vmList("{\"id\":\"vm-1\",\"some_xo_only_field\":\"a\"}"));
+        var changed = poll(trigger, holder, vmList("{\"id\":\"vm-1\",\"some_xo_only_field\":{\"nested\":1}}"));
+
+        assertThat(unchanged.isPresent(), is(false));
+        assertThat(summary(changed), contains("UPDATE:vm-1"));
+        assertThat(((Map<?, ?>) changes(changed).getFirst().get("vm")).get("some_xo_only_field"), is(Map.of("nested", 1)));
+    }
+
+    @Test
     void the_event_type_filter_only_limits_what_fires_and_the_state_still_advances() throws Exception {
         var onlyUpdates = trigger().eventType(prop(List.of(Trigger.EventType.UPDATE))).build();
         var holder = context(onlyUpdates);

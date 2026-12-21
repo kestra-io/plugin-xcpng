@@ -15,7 +15,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import tech.vates.xenorchestra.client.model.AbstractOpenApiSchema;
+import org.apache.commons.lang3.StringUtils;
+
 
 @SuperBuilder
 @ToString
@@ -25,7 +26,7 @@ import tech.vates.xenorchestra.client.model.AbstractOpenApiSchema;
 @Schema(
     title = "List backup jobs",
     description = """
-        Lists the backup jobs defined in Xen Orchestra, of one `type` or all of them. Without `fields`, `id`, `name`, `type` and `mode` are returned.
+        Lists the backup jobs defined in Xen Orchestra, of one `type` or all of them. Without `fields`, `id`, `name`, `type` and `mode` are returned. A `jobType` other than `ALL` is added to your `filter` as an XO `type` filter.
 
         Required XO permission: read access to the backup jobs."""
 )
@@ -70,19 +71,25 @@ public class ListBackupJobs extends AbstractXoList {
         return "id,name,type,mode";
     }
 
+    // XO live filter: terms are ANDed, and `type` is matched as a substring so it is anchored (`backup` is inside `mirrorBackup`)
     @Override
-    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception {
-        var jobs = client.backupJobs();
-        return switch (runContext.render(jobType).as(JobType.class).orElse(JobType.ALL)) {
-            case VM -> actualInstance(jobs.getVmBackupJobs(fields, false, false, filter, limit));
-            case MIRROR -> actualInstance(jobs.getMirrorBackupJobs(fields, false, false, filter, limit));
-            case METADATA -> actualInstance(jobs.getMetadataBackupJobs(fields, false, false, filter, limit));
-            // the SDK's union model for /backup-jobs matches no variant ("no match found"), so it is read as raw JSON
-            case ALL -> XoActions.getCollection(client, "/backup-jobs", fields, filter, limit);
+    protected String effectiveFilter(RunContext runContext, String renderedFilter) throws Exception {
+        var xoType = switch (runContext.render(jobType).as(JobType.class).orElse(JobType.ALL)) {
+            case VM -> "backup";
+            case MIRROR -> "mirrorBackup";
+            case METADATA -> "metadataBackup";
+            case ALL -> null;
         };
+        if (xoType == null) {
+            return renderedFilter;
+        }
+        var byType = "type:/^" + xoType + "$/";
+        return StringUtils.isBlank(renderedFilter) ? byType : byType + " (" + renderedFilter + ")";
     }
 
-    private static Object actualInstance(AbstractOpenApiSchema response) {
-        return response == null ? null : response.getActualInstance();
+    // the SDK's union model for /backup-jobs matches no variant ("no match found"), so it is read as raw JSON
+    @Override
+    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception {
+        return XoActions.getCollection(client, "/backup-jobs", fields, filter, limit);
     }
 }

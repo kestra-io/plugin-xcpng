@@ -41,37 +41,45 @@ class BackupTasksTest extends AbstractXoStubTest {
     }
 
     @Test
-    void list_vm_backup_jobs_through_the_sdk_endpoint() throws Exception {
-        stub.on("GET", "/backup/jobs/vm", Response.json(200, "[{\"id\":\"job-1\",\"name\":\"nightly\",\"type\":\"backup\",\"mode\":\"delta\"}]"));
+    void list_backup_jobs_by_type_reads_the_current_route_with_an_anchored_type_filter() throws Exception {
+        stub.on("GET", "/backup-jobs", Response.json(200, "[{\"id\":\"job-1\",\"name\":\"nightly\",\"type\":\"backup\",\"mode\":\"delta\"}]"));
 
         var output = jobs().jobType(prop(ListBackupJobs.JobType.VM)).build().run(runContext());
 
-        assertThat(output.getSize(), is(1));
-        assertThat(output.getItems().getFirst().get("name"), is("nightly"));
         assertThat(output.getItems().getFirst().get("mode"), is("delta"));
-        assertThat(queryOf("GET", "/backup/jobs/vm"), containsString("fields=id,name,type,mode"));
+        var query = queryOf("GET", "/backup-jobs");
+        assertThat(query, containsString("fields=id,name,type,mode"));
+        assertThat(query, containsString("filter=type:/^backup$/"));
+        assertThat(stub.requests("GET", "/backup/jobs/vm"), hasSize(0));
     }
 
     @Test
-    void list_mirror_and_metadata_backup_jobs_use_their_own_endpoint() throws Exception {
-        stub.on("GET", "/backup/jobs/mirror", Response.json(200, "[{\"id\":\"m-1\",\"name\":\"mirror\"}]"))
-            .on("GET", "/backup/jobs/metadata", Response.json(200, "[{\"id\":\"md-1\",\"name\":\"meta\"}]"));
+    void the_type_filter_sent_for_each_job_type_and_combined_with_the_user_filter() throws Exception {
+        stub.on("GET", "/backup-jobs", Response.json(200, "[]"));
 
-        assertThat(jobs().jobType(prop(ListBackupJobs.JobType.MIRROR)).build().run(runContext()).getItems().getFirst().get("id"), is("m-1"));
-        assertThat(jobs().jobType(prop(ListBackupJobs.JobType.METADATA)).build().run(runContext()).getItems().getFirst().get("id"), is("md-1"));
+        jobs().jobType(prop(ListBackupJobs.JobType.MIRROR)).build().run(runContext());
+        jobs().jobType(prop(ListBackupJobs.JobType.METADATA)).filter(prop("name:nightly")).build().run(runContext());
+        jobs().jobType(prop(ListBackupJobs.JobType.ALL)).filter(prop("name:nightly")).build().run(runContext());
+        jobs().build().run(runContext());
+
+        var queries = stub.requests("GET", "/backup-jobs").stream().map(r -> URLDecoder.decode(r.query(), StandardCharsets.UTF_8)).toList();
+        assertThat(queries.get(0), containsString("filter=type:/^mirrorBackup$/"));
+        assertThat(queries.get(0), not(containsString("(")));
+        assertThat(queries.get(1), containsString("filter=type:/^metadataBackup$/ (name:nightly)"));
+        assertThat(queries.get(2), containsString("filter=name:nightly&"));
+        assertThat(queries.get(3), not(containsString("filter")));
     }
 
     @Test
-    void list_all_backup_jobs_reads_raw_json_because_the_sdk_union_model_rejects_objects() throws Exception {
+    void list_all_backup_jobs_keeps_every_job_kind_as_raw_json() throws Exception {
         stub.on("GET", "/backup-jobs", Response.json(
             200, "[{\"id\":\"job-1\",\"name\":\"nightly\",\"type\":\"backup\",\"mode\":\"delta\"},{\"id\":\"job-2\",\"name\":\"meta\",\"type\":\"metadataBackup\"}]"
         ));
 
-        var output = jobs().filter(prop("name:nightly")).limit(prop(10)).build().run(runContext());
+        var output = jobs().limit(prop(10)).build().run(runContext());
 
         assertThat(output.getSize(), is(2));
         assertThat(output.getItems().get(1).get("type"), is("metadataBackup"));
-        assertThat(queryOf("GET", "/backup-jobs"), containsString("filter=name:nightly"));
         assertThat(queryOf("GET", "/backup-jobs"), containsString("limit=10"));
     }
 
@@ -127,7 +135,7 @@ class BackupTasksTest extends AbstractXoStubTest {
 
     @Test
     void list_backup_logs_keeps_the_nested_tasks() throws Exception {
-        stub.on("GET", "/backup/logs", Response.json(
+        stub.on("GET", "/backup-logs", Response.json(
             200,
             "[{\"id\":\"1700000000000\",\"jobId\":\"job-1\",\"status\":\"failure\",\"start\":1700000000000,\"end\":1700000060000,"
                 + "\"tasks\":[{\"id\":\"1700000000001\",\"message\":\"backup VM\",\"status\":\"failure\",\"result\":{\"message\":\"disk full\"}}]}]"
@@ -140,21 +148,21 @@ class BackupTasksTest extends AbstractXoStubTest {
         assertThat(log.get("status"), is("failure"));
         assertThat(log.get("end"), is(1700000060000L));
         assertThat(((List<?>) log.get("tasks")), hasSize(1));
-        assertThat(queryOf("GET", "/backup/logs"), containsString("filter=status:failure"));
+        assertThat(queryOf("GET", "/backup-logs"), containsString("filter=status:failure"));
     }
 
     @Test
     void list_backup_logs_defaults_to_the_summary_fields() throws Exception {
-        stub.on("GET", "/backup/logs", Response.json(200, "[]"));
+        stub.on("GET", "/backup-logs", Response.json(200, "[]"));
 
         logs().build().run(runContext());
 
-        assertThat(queryOf("GET", "/backup/logs"), containsString("fields=id,jobId,message,status,start,end"));
+        assertThat(queryOf("GET", "/backup-logs"), containsString("fields=id,jobId,message,status,start,end"));
     }
 
     @Test
     void get_one_backup_log_by_id() throws Exception {
-        stub.on("GET", "/backup/logs/1700000000000", Response.json(
+        stub.on("GET", "/backup-logs/1700000000000", Response.json(
             200, "{\"id\":\"1700000000000\",\"jobId\":\"job-1\",\"status\":\"success\",\"tasks\":[{\"id\":\"t\",\"status\":\"success\",\"tasks\":[{\"id\":\"u\"}]}]}"
         ));
 
@@ -168,7 +176,7 @@ class BackupTasksTest extends AbstractXoStubTest {
 
     @Test
     void get_a_missing_backup_log_fails_with_the_http_status() {
-        stub.on("GET", "/backup/logs/nope", Response.json(404, "{\"error\":\"no such object\"}"));
+        stub.on("GET", "/backup-logs/nope", Response.json(404, "{\"error\":\"no such object\"}"));
 
         var e = assertThrows(IllegalStateException.class, () -> logs().logId(prop("nope")).build().run(runContext()));
 
@@ -178,7 +186,7 @@ class BackupTasksTest extends AbstractXoStubTest {
 
     @Test
     void a_non_list_collection_response_fails_with_an_explicit_message() {
-        stub.on("GET", "/backup/logs", Response.json(200, "{\"id\":\"1\"}"));
+        stub.on("GET", "/backup-logs", Response.json(200, "{\"id\":\"1\"}"));
 
         var e = assertThrows(IllegalStateException.class, () -> logs().build().run(runContext()));
 
@@ -187,7 +195,7 @@ class BackupTasksTest extends AbstractXoStubTest {
 
     @Test
     void an_empty_response_body_fails_with_an_explicit_message() {
-        stub.on("GET", "/backup/logs/empty", Response.json(200, ""));
+        stub.on("GET", "/backup-logs/empty", Response.json(200, ""));
 
         var e = assertThrows(IllegalStateException.class, () -> logs().logId(prop("empty")).build().run(runContext()));
 

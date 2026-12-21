@@ -78,7 +78,7 @@ Backups live in Xen Orchestra's own job engine: the plugin runs and reads them, 
 - `GetBackupLogs`: reads one backup log with `logId`, or lists logs with `filter`, `fields`, `limit` and `fetchType`, for example `filter: "status:failure"`. Add `tasks` to `fields` to get the per-VM outcome.
 - `ListBackupArchives`: lists the VM backup archives, optionally only those of the `backupRepository` ids. XO reads the repositories to answer, so narrow it on large repositories.
 
-Backup logs and `ListBackupJobs` with `jobType: ALL` are read as raw JSON: the SDK models cannot hold the nested `tasks` of a log nor the union of job types. Their payloads are returned as XO sends them.
+Backup logs (`/backup-logs`) and backup jobs (`/backup-jobs`) are read as raw JSON: the SDK models cannot hold the nested `tasks` of a log nor the union of job types. A `jobType` other than `ALL` is applied as an XO `type` filter, combined with your `filter`. The deprecated `/backup/logs` and `/backup/jobs/*` routes are not used. Their payloads are returned as XO sends them.
 
 ### `task`
 

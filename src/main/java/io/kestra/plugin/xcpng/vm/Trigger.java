@@ -18,6 +18,7 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.storages.kv.KVValueAndMetadata;
 import io.kestra.core.utils.RegexUtils;
+import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoClientFactory;
 import io.kestra.plugin.xcpng.XoConnection;
 import io.kestra.plugin.xcpng.XoConnectionInterface;
@@ -225,11 +226,9 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
 
         var client = XoClientFactory.create(XoConnection.of(runContext, this));
+        // raw JSON: the typed SDK Vm model drops the fields it does not define, so a change to one would go unseen
         var items = XoItems.toItems(
-            XoErrors.call("list VMs", () -> {
-                var response = client.vms().getVms(String.join(",", fetched), false, false, rFilter, null);
-                return response == null ? null : response.getActualInstance();
-            }),
+            XoErrors.call("list VMs", () -> XoActions.getCollection(client, "/vms", String.join(",", fetched), rFilter, null)),
             client.apiClient().getObjectMapper()
         );
         var current = watchedVms(items, requested, namePattern, logger);
