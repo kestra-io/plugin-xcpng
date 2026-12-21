@@ -40,7 +40,7 @@
 ## What
 
 - Manages XCP-ng virtual machines through the Xen Orchestra REST API (`/rest/v0`), using the official generated Java SDK (`tech.vates:xenorchestra-generated-sdk`).
-- Tasks live under `io.kestra.plugin.xcpng.vm`, `snapshot`, `template`, `backup` and `task`, and `vm.Trigger` polls the VM list for added, updated and removed VMs. Requires Kestra 2.0.0 or later (Java 25).
+- Tasks live under `io.kestra.plugin.xcpng.vm`, `snapshot`, `template`, `backup` and `task`, and `vm.Trigger` polls the VM list for added, updated and removed VMs. Requires Kestra 2.0.0 or later (Java 25) and Xen Orchestra 6.11.0 or later (REST API 0.43.1).
 
 ## Why
 

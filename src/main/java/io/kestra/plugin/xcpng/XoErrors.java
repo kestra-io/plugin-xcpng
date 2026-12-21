@@ -121,8 +121,8 @@ public final class XoErrors {
         return switch (code) {
             case 401 -> "Check that the token or the username and password are valid and have not been revoked.";
             case 403 -> "The authenticated user lacks the permission for this operation: check its XO ACLs and RBAC privileges, or use an admin token.";
-            case 404 -> "The object does not exist, or this XO version does not expose the endpoint: check the id and that your XO is recent enough.";
-            case 501 -> "This Xen Orchestra version (or a proxy in front of it) does not implement this endpoint: check that your XO is recent enough.";
+            case 404 -> "The object does not exist, or this XO version does not expose the endpoint: check the id and that your Xen Orchestra is 6.11.0 or later, the minimum supported version.";
+            case 501 -> "This Xen Orchestra version (or a proxy in front of it) does not implement this endpoint: check that your Xen Orchestra is 6.11.0 or later, the minimum supported version.";
             case 409 -> "The object is in a state that does not allow this operation.";
             default -> code >= 500 ? "Xen Orchestra reported an internal error: check its logs." : "Check the request properties.";
         };

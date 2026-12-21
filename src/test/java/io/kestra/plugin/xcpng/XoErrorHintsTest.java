@@ -81,8 +81,20 @@ class XoErrorHintsTest extends AbstractXoStubTest {
 
         assertThat(e.getMessage(), containsString("HTTP 501"));
         assertThat(e.getMessage(), containsString("does not implement this endpoint"));
+        assertThat(e.getMessage(), containsString("Xen Orchestra is 6.11.0 or later"));
         assertThat(e.getMessage(), not(containsString("internal error")));
         assertThat(e.getMessage(), not(containsString("`filter`")));
+    }
+
+    @Test
+    void a_404_names_the_minimum_xen_orchestra_version() {
+        stub.on("GET", "/vms", Response.json(404, "{\"error\":\"no such route\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 404"));
+        assertThat(e.getMessage(), containsString("Xen Orchestra is 6.11.0 or later"));
+        assertThat(e.getMessage(), not(containsString("recent enough")));
     }
 
     @Test

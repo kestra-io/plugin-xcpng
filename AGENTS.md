@@ -4,7 +4,7 @@
 
 - Manages XCP-ng virtual machines through Xen Orchestra (XO) and its REST API (`/rest/v0`), in the `io.kestra.plugin.xcpng` package tree.
 - Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate, and the polling `Trigger`), `snapshot` (create, list, delete, revert), `template` (list, delete), `backup` (list jobs, run a schedule, read logs, list archives) and `task` (wait for or abort an XO task).
-- Requires Kestra 2.0.0 or later (Java 25), because the XO SDK ships Java 25 bytecode.
+- Requires Kestra 2.0.0 or later (Java 25), because the XO SDK ships Java 25 bytecode, and Xen Orchestra 6.11.0 or later (REST API 0.43.1), the version the plugin was validated against.
 
 ## Why
 

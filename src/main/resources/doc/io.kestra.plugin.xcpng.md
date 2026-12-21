@@ -1,6 +1,6 @@
 # How to use the XCP-ng plugin
 
-This plugin manages [XCP-ng](https://xcp-ng.org) virtual machines through [Xen Orchestra](https://xen-orchestra.com) (XO), using its REST API (`/rest/v0`) and the official generated Java SDK. It requires Kestra 2.0.0 or later.
+This plugin manages [XCP-ng](https://xcp-ng.org) virtual machines through [Xen Orchestra](https://xen-orchestra.com) (XO), using its REST API (`/rest/v0`) and the official generated Java SDK. It requires Kestra 2.0.0 or later and Xen Orchestra 6.11.0 or later (REST API 0.43.1). On an older Xen Orchestra, a missing endpoint answers `404` or `501`, and the error message names this minimum.
 
 ## Authentication
 
