@@ -2,6 +2,7 @@ package io.kestra.plugin.xcpng.template;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoList;
 import io.kestra.plugin.xcpng.XoClient;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -20,7 +21,7 @@ import tech.vates.xenorchestra.client.ApiException;
 @Schema(
     title = "List VM templates",
     description = """
-        Lists the VM templates. Without `fields`, `id`, `name_label`, `name_description` and `isDefaultTemplate` are returned.
+        Lists the VM templates. Without `fields`, `id`, `uuid`, `name_label`, `name_description` and `isDefaultTemplate` are returned. Pass the `uuid` to `CreateVm` as `template`: the `id` of a built-in template is `<poolId>-<uuid>` and `CreateVm` resolves it to the `uuid`.
 
         Required XO permission: read access to the templates."""
 )
@@ -45,12 +46,17 @@ import tech.vates.xenorchestra.client.ApiException;
 )
 public class ListTemplates extends AbstractXoList {
     @Override
-    protected String defaultFields() {
-        return "id,name_label,name_description,isDefaultTemplate";
+    protected String collectionPath() {
+        return "/vm-templates";
     }
 
     @Override
-    protected Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException {
+    protected String defaultFields() {
+        return "id,uuid,name_label,name_description,isDefaultTemplate";
+    }
+
+    @Override
+    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws ApiException {
         var response = client.vms().getVmTemplates(fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }

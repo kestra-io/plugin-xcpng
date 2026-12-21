@@ -98,11 +98,12 @@ public class CloneVm extends AbstractXoAsyncTask implements RunnableTask<CloneVm
             request.setActualInstance(new CloneVmRequestAnyOf().nameLabel(rName).fast(runContext.render(fast).as(Boolean.class).orElse(true)));
         }
 
-        var client = connect(runContext);
-        var taskId = XoActions.postForTaskId(client, "clone VM " + rVmId, "/vms/" + ApiClient.urlEncode(rVmId) + "/actions/clone", request);
-        var result = await(runContext, client, taskId);
+        try (var client = connect(runContext)) {
+            var taskId = XoActions.postForTaskId(client, "clone VM " + rVmId, "/vms/" + ApiClient.urlEncode(rVmId) + "/actions/clone", request);
+            var result = await(runContext, client, taskId);
 
-        return Output.builder().taskId(result.taskId()).status(result.status()).vmId(result.resultId()).build();
+            return Output.builder().taskId(result.taskId()).status(result.status()).vmId(result.resultId()).build();
+        }
     }
 
     @SuperBuilder

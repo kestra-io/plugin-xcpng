@@ -86,13 +86,54 @@ class VmTasksTest extends AbstractXoStubTest {
         assertThat(body, containsString("vdi-1"));
     }
 
+    private CreateVm.CreateVmBuilder<?, ?> createVm(String template) {
+        return CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).poolId(prop("pool-1")).template(prop(template));
+    }
+
+    @Test
+    void create_vm_resolves_a_pool_prefixed_template_id_to_its_uuid() throws Exception {
+        var uuid = "22222222-2222-4222-8222-222222222222";
+        stub.on("GET", "/vm-templates/pool-1-" + uuid, Response.json(200, "{\"uuid\":\"" + uuid + "\"}"))
+            .on("POST", "/pools/pool-1/actions/create_vm", Response.accepted("t1"));
+        taskSucceeds("t1", "{\"id\":\"vm-new\"}");
+
+        createVm("pool-1-" + uuid).build().run(runContext());
+
+        assertThat(stub.requests("GET", "/vm-templates/pool-1-" + uuid).getFirst().query(), containsString("fields=uuid"));
+        assertThat(stub.requests("POST", "/pools/pool-1/actions/create_vm").getFirst().body(), containsString("\"template\":\"" + uuid + "\""));
+    }
+
+    @Test
+    void create_vm_sends_a_bare_uuid_template_as_is_without_a_lookup() throws Exception {
+        stub.on("POST", "/pools/pool-1/actions/create_vm", Response.accepted("t1"));
+        taskSucceeds("t1", "{\"id\":\"vm-new\"}");
+
+        createVm("22222222-2222-4222-8222-222222222222").build().run(runContext());
+
+        assertThat(stub.requests("GET", "/vm-templates/22222222-2222-4222-8222-222222222222"), hasSize(0));
+    }
+
+    @Test
+    void create_vm_fails_clearly_when_the_template_cannot_be_resolved() {
+        stub.on("GET", "/vm-templates/nope", Response.json(404, "{\"error\":\"no such object\"}"))
+            .on("GET", "/vm-templates/no-uuid", Response.json(200, "{}"));
+
+        var notFound = assertThrows(IllegalStateException.class, () -> createVm("nope").build().run(runContext()));
+        var noUuid = assertThrows(IllegalArgumentException.class, () -> createVm("no-uuid").build().run(runContext()));
+
+        assertThat(notFound.getMessage(), containsString("resolve template nope"));
+        assertThat(notFound.getMessage(), containsString("HTTP 404"));
+        assertThat(noUuid.getMessage(), containsString("has no uuid"));
+        assertThat(stub.requests("POST", "/pools/pool-1/actions/create_vm"), hasSize(0));
+    }
+
     @Test
     void create_vm_returns_the_new_vm_id_from_the_task_result() throws Exception {
         stub.on("POST", "/pools/pool-1/actions/create_vm", Response.accepted("t1"));
         taskSucceeds("t1", "{\"id\":\"vm-new\"}");
 
         var output = CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .poolId(prop("pool-1")).template(prop("tpl-1")).nameLabel(prop("web-02")).cpus(prop(2)).memory(prop(4294967296L))
+            .poolId(prop("pool-1")).template(prop("11111111-1111-4111-8111-111111111111")).nameLabel(prop("web-02")).cpus(prop(2)).memory(prop(4294967296L))
             .vdis(prop(List.of(Map.of("userdevice", "0", "size", 21474836480L, "sr", "sr-1"))))
             .vifs(prop(List.of(Map.of("network", "net-1"))))
             .cloudConfig(prop("#cloud-config")).boot(prop(true))
@@ -101,7 +142,7 @@ class VmTasksTest extends AbstractXoStubTest {
         assertThat(output.getVmId(), is("vm-new"));
         assertThat(output.getTaskId(), is("t1"));
         var body = stub.requests("POST", "/pools/pool-1/actions/create_vm").getFirst().body();
-        assertThat(body, containsString("\"template\":\"tpl-1\""));
+        assertThat(body, containsString("\"template\":\"11111111-1111-4111-8111-111111111111\""));
         assertThat(body, containsString("\"name_label\":\"web-02\""));
         assertThat(body, containsString("\"cloud_config\":\"#cloud-config\""));
         assertThat(body, containsString("\"boot\":true"));
@@ -115,7 +156,7 @@ class VmTasksTest extends AbstractXoStubTest {
         taskSucceeds("t1", "\"vm-plain\"");
 
         var output = CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .poolId(prop("pool-1")).template(prop("tpl-1")).build().run(runContext());
+            .poolId(prop("pool-1")).template(prop("11111111-1111-4111-8111-111111111111")).build().run(runContext());
 
         assertThat(output.getTaskId(), is("t1"));
         assertThat(output.getVmId(), is("vm-plain"));
@@ -127,7 +168,7 @@ class VmTasksTest extends AbstractXoStubTest {
         taskSucceeds("t1", "{\"id\":\"vm-new\"}");
 
         var output = CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .poolId(prop("pool-1")).template(prop("tpl-1")).build().run(runContext());
+            .poolId(prop("pool-1")).template(prop("11111111-1111-4111-8111-111111111111")).build().run(runContext());
 
         assertThat(output.getVmId(), is("vm-new"));
     }
@@ -147,7 +188,7 @@ class VmTasksTest extends AbstractXoStubTest {
         stub.on("POST", "/pools/pool-1/actions/create_vm", Response.accepted("t1"));
 
         var output = CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN))
-            .poolId(prop("pool-1")).template(prop("tpl-1")).waitForCompletion(prop(false)).build().run(runContext());
+            .poolId(prop("pool-1")).template(prop("11111111-1111-4111-8111-111111111111")).waitForCompletion(prop(false)).build().run(runContext());
 
         assertThat(output.getVmId(), nullValue());
         assertThat(output.getStatus(), is("pending"));
@@ -381,7 +422,7 @@ class VmTasksTest extends AbstractXoStubTest {
 
     @Test
     void create_vm_rejects_unknown_keys_in_vdis_vifs_and_install() {
-        java.util.function.Supplier<CreateVm.CreateVmBuilder<?, ?>> base = () -> CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).poolId(prop("pool-1")).template(prop("tpl-1"));
+        java.util.function.Supplier<CreateVm.CreateVmBuilder<?, ?>> base = () -> CreateVm.builder().id(id()).type(CreateVm.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).poolId(prop("pool-1")).template(prop("11111111-1111-4111-8111-111111111111"));
 
         var vdis = assertThrows(IllegalArgumentException.class, () -> base.get().vdis(prop(List.of(Map.of("nameLabel", "disk")))).build().run(runContext()));
         assertThat(vdis.getMessage(), containsString("'nameLabel' in 'vdis'"));

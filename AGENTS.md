@@ -3,7 +3,7 @@
 ## What
 
 - Manages XCP-ng virtual machines through Xen Orchestra (XO) and its REST API (`/rest/v0`), in the `io.kestra.plugin.xcpng` package tree.
-- Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate), `snapshot` (create, list, delete, revert), `template` (list, delete) and `task` (wait for or abort an XO task).
+- Sub packages: `vm` (list, get, create, clone, update, delete, power actions, migrate, and the polling `Trigger`), `snapshot` (create, list, delete, revert), `template` (list, delete), `backup` (list jobs, run a schedule, read logs, list archives) and `task` (wait for or abort an XO task).
 - Requires Kestra 2.0.0 or later (Java 25), because the XO SDK ships Java 25 bytecode.
 
 ## Why
@@ -17,29 +17,31 @@
 Single-module plugin. Source packages under `io.kestra.plugin`:
 
 - `xcpng`: connection, client factory, task waiting and base classes (no task or trigger lives in the root package).
-- `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.task`: the tasks.
+- `xcpng.vm`, `xcpng.snapshot`, `xcpng.template`, `xcpng.backup`, `xcpng.task`: the tasks and the VM trigger.
 
-The client is the official generated SDK `tech.vates:xenorchestra-generated-sdk` (package `tech.vates.xenorchestra.client`). Jackson is excluded from the SDK dependency because Kestra core provides it. The SDK types clone and snapshot as `void`, drops the 202 body, and mis-deserializes the `create_vm` answer, so `XoActions` posts those actions over the SDK's own HTTP client and reads the XO task id from the `{"taskId"}` body first, with the `Location` header as a fallback. `XoTaskWaiter` also reads tasks as raw JSON, because the task `result` can be an object or a plain id.
+The client is the official generated SDK `tech.vates:xenorchestra-generated-sdk` (package `tech.vates.xenorchestra.client`). Jackson is excluded from the SDK dependency because Kestra core provides it. The SDK types clone and snapshot as `void`, drops the 202 body, and mis-deserializes the `create_vm` answer, so `XoActions` posts those actions over the SDK's own HTTP client and reads the XO task id from the `{"taskId"}` body first, with the `Location` header as a fallback. `XoTaskWaiter` also reads tasks as raw JSON, because the task `result` can be an object or a plain id. Backup logs (`/backup-logs`) and all backup jobs (`/backup-jobs`, `jobType` becomes a `type` filter) are also read as raw JSON through `XoActions.getCollection` / `getObject`: the SDK models cannot deserialize the nested `tasks` of a backup log nor the `/backup-jobs` union.
 
 Credentials: `token` (preferred) or `username` with `password`, never both. `insecure: true` installs a trust-all `SSLContext` on that task's HTTP client only.
 
 ### Key Plugin Classes
 
 - `io.kestra.plugin.xcpng.AbstractXoTask`: connection properties (`url`, `token`, `username`, `password`, `insecure`).
-- `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout`, and aborts the XO task on `kill()`.
-- `io.kestra.plugin.xcpng.AbstractXoList`: `fields`, `filter`, `limit` and `fetchType` for the `List*` tasks.
+- `io.kestra.plugin.xcpng.AbstractXoAsyncTask`: adds `waitForCompletion` and `waitTimeout` (`defaultWaitTimeout()` is 30 minutes, overridden to 2 hours by `RunBackupJob`), and on `kill()` asks XO to abort the XO task on a virtual thread (`kill()` returns at once, the run waits a bounded time for it before closing the client), reading the abort task: a refusal is a WARN, and a success only means XO recorded the request (XO does not stop a running backup).
+- `io.kestra.plugin.xcpng.AbstractXoList`: `fields`, `filter`, `limit` and `fetchType` for the `List*` and `GetBackupLogs` tasks; subclasses implement `fetch(RunContext, XoClient, ...)`.
 - `io.kestra.plugin.xcpng.XoActions`: raw POST and GET helpers (task id from body, then `Location`).
 - `io.kestra.plugin.xcpng.XoTaskWaiter`: long-polls `GET /tasks/{id}?wait=true`.
 - `io.kestra.plugin.xcpng.XoConnection` / `XoClientFactory`: validate the properties and build the SDK client.
 - `io.kestra.plugin.xcpng.XoErrors`: maps SDK exceptions to actionable messages.
 - `io.kestra.plugin.xcpng.vm.*`, `snapshot.*`, `template.*`, `task.WaitForTask`, `task.AbortTask`: the tasks.
+- `io.kestra.plugin.xcpng.backup.ListBackupJobs` (`jobType` VM, MIRROR, METADATA, ALL), `RunBackupJob` (by `scheduleId`, `POST /schedules/{id}/actions/run`, then waits for the separate `backup run` task found by `BackupRuns`, or the backup log), `GetBackupLogs` (`logId`, or a list), `ListBackupArchives` (`backupRepository`).
+- `io.kestra.plugin.xcpng.vm.Trigger`: polling trigger on `GET /vms`. It diffs by VM id against the previous poll kept in the namespace KV store (key `xcpng_vm_trigger_<len>_<flowId>_<len>_<triggerId>`), compares only the requested `fields`, and fires on `ADD`, `UPDATE` and `REMOVE`.
 
 ### Project Structure
 
 ```
 plugin-xcpng/
 ├── src/main/java/io/kestra/plugin/xcpng/        helpers and base classes
-│   ├── vm/ snapshot/ template/ task/            tasks
+│   ├── vm/ snapshot/ template/ backup/ task/    tasks and the VM trigger
 ├── src/main/resources/                          doc, icons, metadata
 ├── src/test/java/io/kestra/plugin/xcpng/        tests (XoStubServer is a JDK HttpServer stub)
 ├── docker-compose-ci.yml                        xo-api-sim simulator, pinned
@@ -56,7 +58,9 @@ plugin-xcpng/
 
 - Base the wording on the implemented packages and classes, not on template README text.
 - Do not set a global JVM TLS property; TLS relaxation stays scoped to the task's client.
-- Tasks stay stateless: build the SDK client in `run()`, keep nothing between runs.
+- Tasks stay stateless: build the SDK client in `run()`, keep nothing between runs. The trigger keeps its previous poll in the namespace KV store only.
+- `type` is the task class in Kestra: a property selecting a kind of object is named after it (`jobType`), and an object id never uses `id` (`logId`, `scheduleId`).
+- The simulator covers no backup endpoint: backup tasks are tested on `XoStubServer` and need validation on a real XO before release.
 
 ## References
 

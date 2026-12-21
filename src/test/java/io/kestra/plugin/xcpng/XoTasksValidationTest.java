@@ -13,6 +13,7 @@ import io.kestra.plugin.xcpng.task.WaitForTask;
 import io.kestra.plugin.xcpng.template.DeleteTemplate;
 import io.kestra.plugin.xcpng.template.ListTemplates;
 import io.kestra.plugin.xcpng.vm.*;
+import io.kestra.plugin.xcpng.vm.Trigger;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
@@ -66,5 +67,13 @@ class XoTasksValidationTest {
         for (var task : tasks) {
             assertThat(task.getClass().getSimpleName(), modelValidator.isValid(task).isEmpty(), is(true));
         }
+    }
+
+    @Test
+    void the_vm_trigger_requires_a_url_like_the_tasks() {
+        var trigger = Trigger.builder().id("a").type(Trigger.class.getName()).token(s("t"));
+
+        assertThat(modelValidator.isValid(trigger.build()).isPresent(), is(true));
+        assertThat(modelValidator.isValid(trigger.url(s("https://xo.example.org")).build()).isEmpty(), is(true));
     }
 }

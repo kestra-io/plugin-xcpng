@@ -9,6 +9,7 @@ import io.kestra.core.models.tasks.VoidOutput;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoTask;
 import io.kestra.plugin.xcpng.XoErrors;
+import io.kestra.plugin.xcpng.XoLists;
 import io.kestra.plugin.xcpng.XoStrictConversion;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -104,28 +105,29 @@ public class UpdateVm extends AbstractXoTask implements RunnableTask<VoidOutput>
         var rVmId = runContext.render(vmId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'vmId' is required"));
         var rProperties = runContext.render(properties).asMap(String.class, Object.class);
 
-        var client = connect(runContext);
-        var mapper = client.apiClient().getObjectMapper();
+        try (var client = connect(runContext)) {
+            var mapper = client.apiClient().getObjectMapper();
 
-        var body = rProperties.isEmpty()
-            ? new UpdateVmRequestBody()
-            : XoStrictConversion.convert(mapper, rProperties, UpdateVmRequestBody.class, "properties", "camelCase field names of the XO PATCH /vms/{id} body");
-        runContext.render(nameLabel).as(String.class).ifPresent(body::setNameLabel);
-        runContext.render(nameDescription).as(String.class).ifPresent(body::setNameDescription);
-        runContext.render(notes).as(String.class).ifPresent(body::setNotes);
-        runContext.render(cpus).as(Integer.class).ifPresent(value -> body.setCpus(value.doubleValue()));
-        runContext.render(autoPoweron).as(Boolean.class).ifPresent(body::setAutoPoweron);
+            var body = rProperties.isEmpty()
+                ? new UpdateVmRequestBody()
+                : XoStrictConversion.convert(mapper, rProperties, UpdateVmRequestBody.class, "properties", "camelCase field names of the XO PATCH /vms/{id} body");
+            runContext.render(nameLabel).as(String.class).ifPresent(body::setNameLabel);
+            runContext.render(nameDescription).as(String.class).ifPresent(body::setNameDescription);
+            runContext.render(notes).as(String.class).ifPresent(body::setNotes);
+            runContext.render(cpus).as(Integer.class).ifPresent(value -> body.setCpus(value.doubleValue()));
+            runContext.render(autoPoweron).as(Boolean.class).ifPresent(body::setAutoPoweron);
 
-        if (!mapper.convertValue(body, Map.class).isEmpty()) {
-            XoErrors.run("update VM " + rVmId, () -> client.vms().updateVm(rVmId, body));
+            if (!mapper.convertValue(body, Map.class).isEmpty()) {
+                XoErrors.run("update VM " + rVmId, () -> client.vms().updateVm(rVmId, body));
+            }
+            for (var tag : XoLists.render(runContext, addTags, String.class, "addTags")) {
+                XoErrors.run("add tag to VM " + rVmId, () -> client.vms().putVmTag(rVmId, tag));
+            }
+            for (var tag : XoLists.render(runContext, removeTags, String.class, "removeTags")) {
+                XoErrors.run("remove tag from VM " + rVmId, () -> client.vms().deleteVmTag(rVmId, tag));
+            }
+            runContext.logger().info("Updated VM {}", rVmId);
+            return null;
         }
-        for (var tag : runContext.render(addTags).asList(String.class)) {
-            XoErrors.run("add tag to VM " + rVmId, () -> client.vms().putVmTag(rVmId, tag));
-        }
-        for (var tag : runContext.render(removeTags).asList(String.class)) {
-            XoErrors.run("remove tag from VM " + rVmId, () -> client.vms().deleteVmTag(rVmId, tag));
-        }
-        runContext.logger().info("Updated VM {}", rVmId);
-        return null;
     }
 }

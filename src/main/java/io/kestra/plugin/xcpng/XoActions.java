@@ -1,8 +1,10 @@
 package io.kestra.plugin.xcpng;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.lang3.StringUtils;
+import tech.vates.xenorchestra.client.ApiClient;
 import tech.vates.xenorchestra.client.ApiException;
 
 import java.io.IOException;
@@ -11,6 +13,10 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Raw calls over the SDK's own HTTP client (same auth and TLS) for what the typed SDK methods lose:
@@ -39,6 +45,11 @@ public final class XoActions {
     }
 
     public static Reply send(XoClient client, String method, String path, Object body) throws ApiException {
+        return send(client, method, path, body, client.apiClient().getReadTimeout());
+    }
+
+    // the timeout is per request: the client's shared read timeout is also used by concurrent calls (abort on kill)
+    public static Reply send(XoClient client, String method, String path, Object body, Duration timeout) throws ApiException {
         var apiClient = client.apiClient();
         try {
             var publisher = body == null
@@ -47,7 +58,7 @@ public final class XoActions {
             var builder = HttpRequest.newBuilder(URI.create(apiClient.getBaseUri() + path))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                .timeout(apiClient.getReadTimeout())
+                .timeout(timeout)
                 .method(method, publisher);
             apiClient.getRequestInterceptor().accept(builder);
 
@@ -59,6 +70,41 @@ public final class XoActions {
         } catch (IOException e) {
             throw new ApiException(e);
         }
+    }
+
+    // raw JSON for the SDK models that cannot hold the payload; without `fields` XO answers with hrefs, so elements may be plain strings
+    public static List<Object> getCollection(XoClient client, String path, String fields, String filter, Double limit) throws ApiException {
+        var query = new ArrayList<String>();
+        query.add("fields=" + ApiClient.urlEncode(fields));
+        if (StringUtils.isNotBlank(filter)) {
+            query.add("filter=" + ApiClient.urlEncode(filter));
+        }
+        if (limit != null) {
+            query.add("limit=" + limit.longValue());
+        }
+
+        var json = parseBody(client, checked(send(client, "GET", path + "?" + String.join("&", query), null)), "a JSON list");
+        if (!json.isArray()) {
+            throw new IllegalStateException("Unexpected response from Xen Orchestra for " + path + ": expected a JSON list but got " + json.getNodeType() + ".");
+        }
+        return client.apiClient().getObjectMapper().convertValue(json, new TypeReference<List<Object>>() {
+        });
+    }
+
+    public static Map<String, Object> getObject(XoClient client, String path) throws ApiException {
+        var json = parseBody(client, checked(send(client, "GET", path, null)), "a JSON object");
+        if (!json.isObject()) {
+            throw new IllegalStateException("Unexpected response from Xen Orchestra for " + path + ": expected a JSON object but got " + json.getNodeType() + ".");
+        }
+        return client.apiClient().getObjectMapper().convertValue(json, new TypeReference<Map<String, Object>>() {
+        });
+    }
+
+    private static JsonNode parseBody(XoClient client, Reply reply, String expected) {
+        if (StringUtils.isBlank(reply.body())) {
+            throw new IllegalStateException("Xen Orchestra returned an empty response where " + expected + " was expected. Check that the 'url' points at Xen Orchestra.");
+        }
+        return parse(client, reply.body());
     }
 
     public static Reply checked(Reply reply) throws ApiException {

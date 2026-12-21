@@ -66,11 +66,12 @@ public class CreateVmSnapshot extends AbstractXoAsyncTask implements RunnableTas
         var rVmId = runContext.render(vmId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'vmId' is required"));
         var request = new SnapshotVmRequest().nameLabel(runContext.render(nameLabel).as(String.class).orElse(null));
 
-        var client = connect(runContext);
-        var taskId = XoActions.postForTaskId(client, "snapshot VM " + rVmId, "/vms/" + ApiClient.urlEncode(rVmId) + "/actions/snapshot", request);
-        var result = await(runContext, client, taskId);
+        try (var client = connect(runContext)) {
+            var taskId = XoActions.postForTaskId(client, "snapshot VM " + rVmId, "/vms/" + ApiClient.urlEncode(rVmId) + "/actions/snapshot", request);
+            var result = await(runContext, client, taskId);
 
-        return Output.builder().taskId(result.taskId()).status(result.status()).snapshotId(result.resultId()).build();
+            return Output.builder().taskId(result.taskId()).status(result.status()).snapshotId(result.resultId()).build();
+        }
     }
 
     @SuperBuilder

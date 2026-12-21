@@ -14,6 +14,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import org.apache.commons.lang3.StringUtils;
 import tech.vates.xenorchestra.client.ApiException;
 
 import java.io.IOException;
@@ -36,7 +37,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
     @Schema(
         title = "Fields to return",
         description = """
-            XO fields to return for each object, as a YAML list or a comma-separated string, for example `[id, name_label, power_state]`. Always set it on large \
+            XO fields to return for each object, as a YAML list, for example `[id, name_label, power_state]`. Always set it on large \
             estates: without `fields` XO only lists resource URIs. Only fields known to the XO SDK model are returned."""
     )
     @PluginProperty(group = "processing")
@@ -71,7 +72,10 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     protected abstract String defaultFields();
 
-    protected abstract Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException;
+    // named in error messages, e.g. `list /vms`
+    protected abstract String collectionPath();
+
+    protected abstract Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception;
 
     protected String effectiveFilter(RunContext runContext, String renderedFilter) throws Exception {
         return renderedFilter;
@@ -79,7 +83,7 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
     @Override
     public ListOutput run(RunContext runContext) throws Exception {
-        var rFields = runContext.render(fields).asList(String.class).stream()
+        var rFields = XoLists.render(runContext, fields, String.class, "fields").stream()
             .flatMap(entry -> Arrays.stream(entry.split(",")))
             .map(String::trim)
             .filter(field -> !field.isEmpty())
@@ -97,25 +101,29 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
 
         double rFetchLimit = rFetchType == FetchType.FETCH_ONE ? 1 : rLimit;
 
-        var client = connect(runContext);
-        var items = XoItems.toItems(
-            XoErrors.call("list", () -> fetch(client, effectiveFields, rFilter, rFetchLimit)),
-            client.apiClient().getObjectMapper()
-        );
-        runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
-        if (rFetchType != FetchType.FETCH_ONE && items.size() >= rLimit) {
-            runContext.logger().warn("The result reached the limit of {} objects and may be truncated: raise 'limit' to get more", rLimit);
-        }
-
-        var output = ListOutput.builder().size(items.size());
-        switch (rFetchType) {
-            case FETCH -> output.items(items);
-            case FETCH_ONE -> output.item(items.isEmpty() ? null : items.getFirst());
-            case STORE -> output.uri(store(runContext, items));
-            case NONE -> {
+        try (var client = connect(runContext)) {
+            Object fetched;
+            try {
+                fetched = fetch(runContext, client, effectiveFields, rFilter, rFetchLimit);
+            } catch (ApiException e) {
+                throw XoErrors.translate("list " + collectionPath(), e, StringUtils.isNotBlank(rFilter));
             }
+            var items = XoItems.toItems(fetched, client.apiClient().getObjectMapper());
+            runContext.logger().info("Xen Orchestra returned {} object(s)", items.size());
+            if (rFetchType != FetchType.FETCH_ONE && items.size() >= rLimit) {
+                runContext.logger().warn("The result reached the limit of {} objects and may be truncated: raise 'limit' to get more", rLimit);
+            }
+
+            var output = ListOutput.builder().size(items.size());
+            switch (rFetchType) {
+                case FETCH -> output.items(items);
+                case FETCH_ONE -> output.item(items.isEmpty() ? null : items.getFirst());
+                case STORE -> output.uri(store(runContext, items));
+                case NONE -> {
+                }
+            }
+            return output.build();
         }
-        return output.build();
     }
 
     private static URI store(RunContext runContext, List<Map<String, Object>> items) throws IOException {

@@ -12,7 +12,7 @@ public final class XoClientFactory {
             httpClient.sslContext(XoTls.trustAllContext());
         }
 
-        var apiClient = new ApiClient(httpClient, ApiClient.createDefaultObjectMapper(), connection.restBaseUri());
+        var apiClient = new XoApiClient(httpClient, ApiClient.createDefaultObjectMapper(), connection.restBaseUri());
         apiClient.setConnectTimeout(connection.connectTimeout());
         apiClient.setReadTimeout(connection.readTimeout());
 

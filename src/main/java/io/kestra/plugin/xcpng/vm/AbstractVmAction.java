@@ -41,10 +41,11 @@ public abstract class AbstractVmAction extends AbstractXoAsyncTask implements Ru
         var rVmId = runContext.render(vmId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'vmId' is required"));
         var call = prepare(runContext);
 
-        var client = connect(runContext);
-        var response = XoErrors.call(getClass().getSimpleName() + " " + rVmId, () -> call.call(client.vms(), rVmId));
-        var result = await(runContext, client, response == null ? null : response.getTaskId());
+        try (var client = connect(runContext)) {
+            var response = XoErrors.call(getClass().getSimpleName() + " " + rVmId, () -> call.call(client.vms(), rVmId));
+            var result = await(runContext, client, response == null ? null : response.getTaskId());
 
-        return XoTaskOutput.builder().taskId(result.taskId()).status(result.status()).build();
+            return XoTaskOutput.builder().taskId(result.taskId()).status(result.status()).build();
+        }
     }
 }

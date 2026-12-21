@@ -1,0 +1,8 @@
+group: io.kestra.plugin.xcpng.backup
+name: "backup"
+title: "XCP-ng backups"
+description: "Tasks that list backup jobs, run a backup schedule, read backup logs and list backup archives."
+body: "RunBackupJob runs the backup schedule of a job and waits for the XO task. GetBackupLogs reads the per-run logs, and ListBackupArchives lists what is stored on a backup repository. Restoring a backup is not available in the XO REST API yet."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"

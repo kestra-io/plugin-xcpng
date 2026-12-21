@@ -53,6 +53,11 @@ public class ListVmSnapshots extends AbstractXoList {
     private Property<String> vmId;
 
     @Override
+    protected String collectionPath() {
+        return "/vm-snapshots";
+    }
+
+    @Override
     protected String defaultFields() {
         return "id,name_label,snapshot_time,tags";
     }
@@ -68,7 +73,7 @@ public class ListVmSnapshots extends AbstractXoList {
     }
 
     @Override
-    protected Object fetch(XoClient client, String fields, String filter, Double limit) throws ApiException {
+    protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws ApiException {
         var response = client.vms().getVmSnapshots(fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }

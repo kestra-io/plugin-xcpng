@@ -75,10 +75,11 @@ public class RevertVmSnapshot extends AbstractXoAsyncTask implements RunnableTas
             .snapshotId(runContext.render(snapshotId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'snapshotId' is required")))
             .snapshotBefore(runContext.render(snapshotBefore).as(Boolean.class).orElse(false));
 
-        var client = connect(runContext);
-        var response = XoErrors.call("revert VM " + rVmId, () -> client.vms().revertSnapshotVm(rVmId, request, null));
-        var result = await(runContext, client, response == null ? null : response.getTaskId());
+        try (var client = connect(runContext)) {
+            var response = XoErrors.call("revert VM " + rVmId, () -> client.vms().revertSnapshotVm(rVmId, request, null));
+            var result = await(runContext, client, response == null ? null : response.getTaskId());
 
-        return XoTaskOutput.builder().taskId(result.taskId()).status(result.status()).build();
+            return XoTaskOutput.builder().taskId(result.taskId()).status(result.status()).build();
+        }
     }
 }

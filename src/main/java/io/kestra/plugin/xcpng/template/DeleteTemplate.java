@@ -58,9 +58,10 @@ public class DeleteTemplate extends AbstractXoTask implements RunnableTask<VoidO
     public VoidOutput run(RunContext runContext) throws Exception {
         var rTemplateId = runContext.render(templateId).as(String.class).orElseThrow(() -> new IllegalArgumentException("'templateId' is required"));
 
-        var client = connect(runContext);
-        XoErrors.run("delete template " + rTemplateId, () -> client.vms().deleteVmTemplate(rTemplateId));
-        runContext.logger().info("Deleted template {}", rTemplateId);
-        return null;
+        try (var client = connect(runContext)) {
+            XoErrors.run("delete template " + rTemplateId, () -> client.vms().deleteVmTemplate(rTemplateId));
+            runContext.logger().info("Deleted template {}", rTemplateId);
+            return null;
+        }
     }
 }

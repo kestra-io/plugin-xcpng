@@ -40,7 +40,20 @@ public final class XoErrors {
         });
     }
 
+    public static <T> T call(String action, boolean filtered, ApiCall<T> call) {
+        try {
+            return call.call();
+        } catch (ApiException e) {
+            throw translate(action, e, filtered);
+        }
+    }
+
     public static IllegalStateException translate(String action, ApiException e) {
+        return translate(action, e, false);
+    }
+
+    // XO answers a malformed `filter` with a bare 400 or 500, hence `filtered`
+    public static IllegalStateException translate(String action, ApiException e, boolean filtered) {
         var code = e.getCode();
         if (code == 0) {
             return new IllegalStateException(connectionMessage(action, e));
@@ -51,6 +64,9 @@ public final class XoErrors {
             message.append(": ").append(withXapiHint(singleLine(e.getResponseBody())));
         }
         message.append(". ").append(hint(code));
+        if (filtered && (code == 400 || (code >= 500 && code != 501))) {
+            message.append(" The request carried a `filter`: check its syntax (XO live filter: terms separated by a space are ANDed, OR is `|(a b)`, for example `|(name_label:web name_label:db)`).");
+        }
         return new IllegalStateException(message.toString());
     }
 
@@ -106,6 +122,7 @@ public final class XoErrors {
             case 401 -> "Check that the token or the username and password are valid and have not been revoked.";
             case 403 -> "The authenticated user lacks the permission for this operation: check its XO ACLs and RBAC privileges, or use an admin token.";
             case 404 -> "The object does not exist, or this XO version does not expose the endpoint: check the id and that your XO is recent enough.";
+            case 501 -> "This Xen Orchestra version (or a proxy in front of it) does not implement this endpoint: check that your XO is recent enough.";
             case 409 -> "The object is in a state that does not allow this operation.";
             default -> code >= 500 ? "Xen Orchestra reported an internal error: check its logs." : "Check the request properties.";
         };
