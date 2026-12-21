@@ -74,18 +74,18 @@ public class ListBackupArchives extends AbstractXoList {
 
     @Override
     protected Object fetch(RunContext runContext, XoClient client, String fields, String filter, Double limit) throws Exception {
-        var repositories = XoLists.render(runContext, backupRepository, String.class, "backupRepository");
-        if (repositories.isEmpty()) {
+        var rRepositories = XoLists.render(runContext, backupRepository, String.class, "backupRepository");
+        if (rRepositories.isEmpty()) {
             // without `backup-repository` a real XO lists nothing
-            repositories = XoActions.getCollection(client, "/backup-repositories", "id", null, null).stream()
+            rRepositories = XoActions.getCollection(client, "/backup-repositories", "id", null, null).stream()
                 .map(repository -> repository instanceof Map<?, ?> map ? String.valueOf(map.get("id")) : StringUtils.substringAfterLast(String.valueOf(repository), "/"))
                 .toList();
-            if (repositories.isEmpty()) {
+            if (rRepositories.isEmpty()) {
                 runContext.logger().info("Xen Orchestra has no backup repository, so there is no archive to list");
                 return List.of();
             }
         }
-        var response = client.backupArchives().getBackupArchives(repositories, fields, false, false, filter, limit);
+        var response = client.backupArchives().getBackupArchives(rRepositories, fields, false, false, filter, limit);
         return response == null ? null : response.getActualInstance();
     }
 }

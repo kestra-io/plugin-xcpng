@@ -16,7 +16,11 @@ import org.slf4j.Logger;
 import tech.vates.xenorchestra.client.ApiClient;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -28,6 +32,7 @@ import java.util.concurrent.locks.ReentrantLock;
 @NoArgsConstructor
 public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     private static final Duration ABORT_CONFIRMATION = Duration.ofSeconds(5);
+    private static final Duration ABORT_JOIN_BOUND = ABORT_CONFIRMATION.plus(XoConnection.READ_TIMEOUT);
 
     @Schema(
         title = "Wait for the XO task to finish",
@@ -66,6 +71,12 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     @ToString.Exclude
     private final transient ReentrantLock abortLock = new ReentrantLock();
 
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final transient Queue<Thread> abortThreads = new ConcurrentLinkedQueue<>();
+
     protected Duration defaultWaitTimeout() {
         return Duration.ofMinutes(30);
     }
@@ -75,9 +86,9 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
     }
 
     protected XoTaskResult await(RunContext runContext, XoClient client, String taskId) throws Exception {
-        var wait = runContext.render(waitForCompletion).as(Boolean.class).orElse(true);
+        var rWait = runContext.render(waitForCompletion).as(Boolean.class).orElse(true);
         var rTimeout = renderedWaitTimeout(runContext);
-        return guarded(runContext, client, taskId, "Xen Orchestra task {} started", waiter -> wait ? waiter.await(taskId, rTimeout) : XoTaskResult.pending(taskId));
+        return guarded(runContext, client, taskId, "Xen Orchestra task {} started", waiter -> rWait ? waiter.await(taskId, rTimeout) : XoTaskResult.pending(taskId));
     }
 
     // judges no status so that the caller can build its own error; for a task the plugin did not create itself, hence the log wording
@@ -120,38 +131,71 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
                 }
             });
             if (isKilled.get()) {
-                killable.get().run();
+                startAbort(killable.get());
             }
         } finally {
             abortLock.unlock();
         }
     }
 
-    // takes the lock kill() sends its abort under, so the caller does not close the client while the abort is in flight
+    // waits, bounded, for an abort started by a kill so that the caller does not close the client under it
     protected void clearOnKill() {
+        Collection<Thread> pending;
         abortLock.lock();
         try {
             killable.set(null);
+            pending = new ArrayList<>(abortThreads);
+            abortThreads.clear();
         } finally {
             abortLock.unlock();
         }
+        joinAborts(pending);
     }
 
     protected boolean killRequested() {
         return isKilled.get();
     }
 
+    // never blocks: the abort is a few HTTP round trips, so it runs on its own thread
     public void kill() {
-        abortLock.lock();
-        try {
-            if (isKilled.compareAndSet(false, true)) {
+        if (isKilled.compareAndSet(false, true)) {
+            abortLock.lock();
+            try {
                 var abort = killable.get();
                 if (abort != null) {
-                    abort.run();
+                    startAbort(abort);
+                }
+            } finally {
+                abortLock.unlock();
+            }
+        }
+    }
+
+    // called with abortLock held, so clearOnKill either sees this thread or has already cleared the killable
+    private void startAbort(Runnable abort) {
+        abortThreads.add(Thread.ofVirtual().name("xcpng-abort").start(abort));
+    }
+
+    private static void joinAborts(Collection<Thread> threads) {
+        var deadline = System.nanoTime() + ABORT_JOIN_BOUND.toNanos();
+        var interrupted = false;
+        for (var thread : threads) {
+            while (thread.isAlive()) {
+                var left = deadline - System.nanoTime();
+                if (left <= 0) {
+                    thread.interrupt();
+                    break;
+                }
+                try {
+                    thread.join(Duration.ofNanos(left));
+                } catch (InterruptedException e) {
+                    // the run thread is typically interrupted by the kill itself: keep waiting, the client must outlive the abort
+                    interrupted = true;
                 }
             }
-        } finally {
-            abortLock.unlock();
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 

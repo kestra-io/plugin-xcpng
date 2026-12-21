@@ -228,14 +228,14 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var runContext = conditionContext.getRunContext();
         var logger = runContext.logger();
 
-        var requested = requestedFields(runContext);
+        var rFields = requestedFields(runContext);
         var rNameRegex = runContext.render(nameRegex).as(String.class).orElse(null);
         var namePattern = compileNamePattern(rNameRegex);
         var rFilter = runContext.render(filter).as(String.class).orElse(null);
         var rEventTypes = Set.copyOf(XoLists.render(runContext, eventType, EventType.class, "eventType"));
         var rEmitOnFirstRun = runContext.render(emitOnFirstRun).as(Boolean.class).orElse(false);
 
-        var fetched = new LinkedHashSet<>(requested);
+        var fetched = new LinkedHashSet<>(rFields);
         if (namePattern != null) {
             fetched.add("name_label");
         }
@@ -248,9 +248,9 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 client.apiClient().getObjectMapper()
             );
         }
-        var current = watchedVms(items, requested, namePattern, logger);
+        var current = watchedVms(items, rFields, namePattern, logger);
 
-        var signature = String.join("|", String.join(",", requested), StringUtils.defaultString(rFilter), StringUtils.defaultString(rNameRegex));
+        var signature = String.join("|", String.join(",", rFields), StringUtils.defaultString(rFilter), StringUtils.defaultString(rNameRegex));
         var kv = runContext.namespaceKv(context.getNamespace());
         var stateKey = stateKey(context);
         var previous = loadState(kv.getValue(stateKey).map(value -> value.value()).orElse(null), signature, logger);

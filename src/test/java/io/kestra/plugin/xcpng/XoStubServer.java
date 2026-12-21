@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
@@ -56,6 +58,8 @@ public final class XoStubServer implements AutoCloseable {
 
     public static XoStubServer start() throws IOException {
         var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        // a handler that blocks (an XO that never answers) must not stall the other requests
+        server.setExecutor(Executors.newCachedThreadPool());
         var stub = new XoStubServer(server);
         server.createContext("/", stub::handle);
         server.start();
@@ -111,5 +115,6 @@ public final class XoStubServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
+        ((ExecutorService) server.getExecutor()).shutdownNow();
     }
 }

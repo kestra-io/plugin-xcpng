@@ -17,7 +17,6 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import org.apache.commons.lang3.StringUtils;
 
-
 @SuperBuilder
 @ToString
 @EqualsAndHashCode

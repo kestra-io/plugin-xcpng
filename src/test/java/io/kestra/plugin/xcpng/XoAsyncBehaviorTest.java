@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +20,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
@@ -152,6 +154,54 @@ class XoAsyncBehaviorTest extends AbstractXoStubTest {
             assertThat(e.getCause().getMessage(), anyOf(containsString("interrupted"), containsString("Killed")));
             assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(1));
         } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void kill_returns_at_once_and_the_client_outlives_a_slow_abort() throws Exception {
+        var waiting = new CountDownLatch(1);
+        var abortReceived = new CountDownLatch(1);
+        var releaseAbort = new CountDownLatch(1);
+        stub.on("POST", "/vms/vm-1/actions/start", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", request -> {
+                waiting.countDown();
+                return Response.json(200, taskJson("t1", "pending", "{}"));
+            })
+            .on("POST", "/tasks/t1/actions/abort", request -> {
+                abortReceived.countDown();
+                try {
+                    releaseAbort.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return Response.accepted("abort-1");
+            })
+            .on("GET", "/tasks/abort-1", Response.json(200, taskJson("abort-1", "success", "null")));
+
+        var task = start().build();
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var run = executor.submit(() -> task.run(runContext()));
+            assertThat(waiting.await(10, TimeUnit.SECONDS), is(true));
+
+            var startedAt = System.nanoTime();
+            task.kill();
+            task.kill();
+            assertThat(Duration.ofNanos(System.nanoTime() - startedAt).toMillis(), lessThan(1000L));
+
+            assertThat(abortReceived.await(10, TimeUnit.SECONDS), is(true));
+            // the abort is still in flight: the run must not have returned (and closed its client) yet
+            Thread.sleep(500);
+            assertThat(run.isDone(), is(false));
+
+            releaseAbort.countDown();
+            var e = assertThrows(ExecutionException.class, () -> run.get(10, TimeUnit.SECONDS));
+            assertThat(e.getCause().getMessage(), containsString("Killed"));
+            assertThat(stub.requests("POST", "/tasks/t1/actions/abort"), hasSize(1));
+            assertThat(stub.requests("GET", "/tasks/abort-1"), hasSize(1));
+        } finally {
+            releaseAbort.countDown();
             executor.shutdownNow();
         }
     }
