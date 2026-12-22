@@ -84,15 +84,15 @@ Backup logs (`/backup-logs`) and backup jobs (`/backup-jobs`) are read as raw JS
 
 - `ListPools`: lists pools with `fields`, `filter`, `limit` and `fetchType`, like `ListVms`.
 - `GetMissingPatches`: lists the patches a pool has not installed (`poolId`), as XO reports them, in `patches` and `size`. An empty list means the pool is up to date.
-- `RollingUpdate`: installs the missing patches on every host of a pool, one at a time (`poolId`). **It changes live infrastructure**: for each host XO disables it, live-migrates its VMs to the other hosts, installs the updates, reboots it and enables it again. Run it in a maintenance window, after `GetMissingPatches`. `waitTimeout` defaults to `PT6H` (about a dozen hosts at 20 to 30 minutes each): raise it for a larger pool, or use `waitForCompletion: false` and `task.WaitForTask`. Killing the task asks XO to abort, which XO may refuse or only record, and an update stopped half way can leave a host disabled: check the pool in XO before running it again.
+- `RollingUpdate`: installs the missing patches on every host of a pool, one at a time (`poolId`). **It changes live infrastructure**: for each host XO disables it, live-migrates its VMs to the other hosts, installs the updates, reboots it and enables it again. Run it in a maintenance window, after `GetMissingPatches`. Every running VM must be able to leave its host (at least 2 hosts with shared storage, or halted VMs): otherwise, for example on a single-host pool, XO refuses with `CANNOT_EVACUATE_HOST` before patching or rebooting anything. `waitTimeout` defaults to `PT6H` (about a dozen hosts at 20 to 30 minutes each): raise it for a larger pool, or use `waitForCompletion: false` and `task.WaitForTask`. Killing the task asks XO to abort, which XO may refuse or only record, and an update stopped half way can leave a host disabled: check the pool in XO before running it again.
 
 ### `host`
 
 - `ListHosts`: lists hosts with `fields`, `filter`, `limit` and `fetchType`. `enabled` is `false` for a disabled host.
-- `DisableHost`: puts a host (`hostId`) in maintenance mode: it keeps its VMs but accepts no new one. With `evacuate: true`, XO also live-migrates its VMs to the other hosts of the pool so that it can be rebooted, and `force: true` keeps going when some VM cannot be migrated.
+- `DisableHost`: puts a host (`hostId`) in maintenance mode: it keeps its VMs but accepts no new one. With `evacuate: true`, XO also live-migrates its VMs to the other hosts of the pool so that it can be rebooted; if that fails, XO enables the host again. With `force: true` the host is disabled even if its VMs could not be evacuated: they keep running on it, and the task does not tell whether they moved, so check with `ListVms` (`$container`) before rebooting it.
 - `EnableHost`: takes the host out of maintenance mode. Evacuated VMs are not moved back.
 
-`ListPools`, `ListHosts` and `GetMissingPatches` are read as raw JSON: pool and host objects are large and the SDK models would drop fields. Both host actions are XO tasks, with the usual `waitForCompletion` and `waitTimeout`.
+`ListPools`, `ListHosts` and `GetMissingPatches` are read as raw JSON: pool and host objects are large and the SDK models would drop fields. Both host actions are XO tasks, with the usual `waitForCompletion` and `waitTimeout`. XO ends the task slightly before it shows the new state of the host, so when waiting the task also reads the host until `enabled` has changed (10 seconds at most, then it logs a warning and succeeds) and outputs it as `enabled`.
 
 ### `task`
 

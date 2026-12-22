@@ -21,6 +21,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class XoErrorHintsTest extends AbstractXoStubTest {
@@ -178,6 +179,29 @@ class XoErrorHintsTest extends AbstractXoStubTest {
         var e = assertThrows(IllegalStateException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
 
         assertThat(e.getMessage(), containsString("call 'list /vms' failed"));
+    }
+
+    @Test
+    void a_refused_evacuation_keeps_the_xo_message_and_says_what_to_do() {
+        var message = "CANNOT_EVACUATE_HOST(NO_HOSTS_AVAILABLE,OpaqueRef:1)";
+
+        var hinted = XoErrors.withXapiHint(message);
+
+        assertThat(hinted, startsWith(message));
+        assertThat(hinted, containsString("single-host pool or VMs on local storage"));
+        assertThat(hinted, containsString("`evacuate: false`"));
+        assertThat(hinted, containsString("at least 2 hosts with shared storage"));
+    }
+
+    @Test
+    void no_hosts_available_says_what_to_do_in_an_xo_answer() {
+        stub.on("GET", "/vms", Response.json(500, "{\"message\":\"NO_HOSTS_AVAILABLE(OpaqueRef:1)\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("NO_HOSTS_AVAILABLE(OpaqueRef:1)"));
+        assertThat(e.getMessage(), containsString("no host can take the VM"));
+        assertThat(e.getMessage(), containsString("`evacuate: false`"));
     }
 
     private static final Pattern EXAMPLE = Pattern.compile("code = \"\"\"\\n(.*?)\"\"\"", Pattern.DOTALL);

@@ -7,11 +7,17 @@ import org.junit.jupiter.api.Test;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HostTasksTest extends AbstractXoStubTest {
@@ -55,13 +61,16 @@ class HostTasksTest extends AbstractXoStubTest {
     @Test
     void enable_a_host_waits_for_the_xo_task() throws Exception {
         stub.on("POST", "/hosts/" + HOST + "/actions/enable", Response.accepted("t-enable"))
-            .on("GET", "/tasks/t-enable", Response.json(200, taskJson("t-enable", "success", "null")));
+            .on("GET", "/tasks/t-enable", Response.json(200, taskJson("t-enable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, hostEnabled(true));
 
         var output = enable().build().run(runContext());
 
         assertThat(output.getTaskId(), is("t-enable"));
         assertThat(output.getStatus(), is("success"));
+        assertThat(output.getEnabled(), is(true));
         assertThat(stub.requests("POST", "/hosts/" + HOST + "/actions/enable").getFirst().body(), is(""));
+        assertThat(stub.requests("GET", "/hosts/" + HOST).getFirst().query(), is("fields=enabled"));
     }
 
     @Test
@@ -72,6 +81,8 @@ class HostTasksTest extends AbstractXoStubTest {
 
         assertThat(output.getTaskId(), is("t-enable"));
         assertThat(output.getStatus(), is("pending"));
+        assertThat(output.getEnabled(), nullValue());
+        assertThat(stub.requests("GET", "/hosts/" + HOST), empty());
     }
 
     @Test
@@ -101,7 +112,8 @@ class HostTasksTest extends AbstractXoStubTest {
     @Test
     void disable_a_host_only_posts_no_body_by_default() throws Exception {
         stub.on("POST", "/hosts/" + HOST + "/actions/disable", Response.accepted("t-disable"))
-            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")));
+            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, hostEnabled(false));
 
         var output = disable().build().run(runContext());
 
@@ -112,7 +124,8 @@ class HostTasksTest extends AbstractXoStubTest {
     @Test
     void disable_with_evacuate_asks_xo_to_migrate_the_vms() throws Exception {
         stub.on("POST", "/hosts/" + HOST + "/actions/disable", Response.accepted("t-disable"))
-            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")));
+            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, hostEnabled(false));
 
         disable().evacuate(prop(true)).build().run(runContext());
 
@@ -122,9 +135,13 @@ class HostTasksTest extends AbstractXoStubTest {
     @Test
     void disable_with_evacuate_and_force_keeps_going_on_migration_errors() throws Exception {
         stub.on("POST", "/hosts/" + HOST + "/actions/disable", Response.accepted("t-disable"))
-            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")));
+            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, hostEnabled(false));
 
-        disable().evacuate(prop(true)).force(prop(true)).build().run(runContext());
+        var logs = new CopyOnWriteArrayList<String>();
+        disable().evacuate(prop(true)).force(prop(true)).build().run(runContext(logs));
+
+        assertThat(logs, hasItem(startsWith("warn: 'force: true'")));
 
         assertThat(stub.requests("POST", "/hosts/" + HOST + "/actions/disable").getFirst().body(), is("{\"evacuate\":true,\"force\":true}"));
     }
@@ -158,6 +175,43 @@ class HostTasksTest extends AbstractXoStubTest {
         var invalid = assertThrows(IllegalStateException.class, () -> disable().build().run(runContext()));
         assertThat(invalid.getMessage(), containsString("HTTP 422"));
         assertThat(invalid.getMessage(), containsString("Check the request properties"));
+    }
+
+    @Test
+    void enable_waits_until_xo_shows_the_host_enabled() throws Exception {
+        var reads = new AtomicInteger();
+        stub.on("POST", "/hosts/" + HOST + "/actions/enable", Response.accepted("t-enable"))
+            .on("GET", "/tasks/t-enable", Response.json(200, taskJson("t-enable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, request -> switch (reads.incrementAndGet()) {
+                case 1 -> Response.json(500, "{\"error\":\"boom\"}");
+                case 2 -> hostEnabled(false);
+                default -> hostEnabled(true);
+            });
+        var logs = new CopyOnWriteArrayList<String>();
+
+        var output = enable().build().run(runContext(logs));
+
+        assertThat(output.getEnabled(), is(true));
+        assertThat(reads.get(), is(3));
+        assertThat(logs, not(hasItem(startsWith("warn:"))));
+    }
+
+    @Test
+    void disable_succeeds_with_a_warning_when_xo_never_shows_the_new_state() throws Exception {
+        stub.on("POST", "/hosts/" + HOST + "/actions/disable", Response.accepted("t-disable"))
+            .on("GET", "/tasks/t-disable", Response.json(200, taskJson("t-disable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, hostEnabled(true));
+        var logs = new CopyOnWriteArrayList<String>();
+
+        var output = disable().build().run(runContext(logs));
+
+        assertThat(output.getStatus(), is("success"));
+        assertThat(output.getEnabled(), is(true));
+        assertThat(logs, hasItem(containsString("still does not show host " + HOST + " with enabled=false")));
+    }
+
+    private static Response hostEnabled(boolean enabled) {
+        return Response.json(200, "{\"enabled\":" + enabled + "}");
     }
 
     @Test

@@ -46,4 +46,9 @@ public class EnableHost extends AbstractHostAction {
     protected String action() {
         return "enable";
     }
+
+    @Override
+    protected boolean enabledAfter() {
+        return true;
+    }
 }

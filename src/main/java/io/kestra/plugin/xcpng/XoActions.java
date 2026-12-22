@@ -97,7 +97,11 @@ public final class XoActions {
     }
 
     public static Map<String, Object> getObject(XoClient client, String path) throws ApiException {
-        var json = parseBody(client, checked(send(client, "GET", path, null)), "a JSON object");
+        return getObject(client, path, client.apiClient().getReadTimeout());
+    }
+
+    public static Map<String, Object> getObject(XoClient client, String path, Duration timeout) throws ApiException {
+        var json = parseBody(client, checked(send(client, "GET", path, null, timeout)), "a JSON object");
         if (!json.isObject()) {
             throw new IllegalStateException("Unexpected response from Xen Orchestra for " + path + ": expected a JSON object but got " + json.getNodeType() + ".");
         }

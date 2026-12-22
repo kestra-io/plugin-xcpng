@@ -34,6 +34,9 @@ import java.time.Duration;
         VMs are live-migrated and the pool runs with one host fewer for the whole update. The other hosts need enough free memory to take the VMs, \
         and a VM that cannot be migrated, for example one pinned to a device of its host, blocks the update. Run it in a maintenance window, and check the pool first with `GetMissingPatches`.
 
+        **Precondition:** every running VM must be able to leave its host, which takes at least 2 hosts with a shared storage, or halted VMs. Otherwise, for example on a single-host pool, \
+        XO refuses the update with `CANNOT_EVACUATE_HOST` before patching or rebooting anything.
+
         XO answers with a task that lasts the whole update, so `waitTimeout` defaults to 6 hours: it covers about a dozen hosts at 20 to 30 minutes each, \
         where a small pool takes an hour or two. Raise it for a larger pool, or use `waitForCompletion: false` and follow the XO task with `io.kestra.plugin.xcpng.task.WaitForTask`. \
         When `waitTimeout` expires, the Kestra task fails but the update keeps running on XO.

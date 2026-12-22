@@ -25,7 +25,8 @@ import java.util.LinkedHashMap;
     description = """
         Disables a host, which puts it in maintenance mode: it keeps running its VMs but no new VM can start or be migrated onto it. With `evacuate: true`, XO also live-migrates the VMs running on the host \
         to the other hosts of the pool, so that the host can be rebooted or powered off: this needs enough free memory on the other hosts and a storage the VMs can migrate with. \
-        Without `evacuate`, the VMs stay where they are and are interrupted by a reboot. Re-enable the host with `EnableHost` when the maintenance is over.
+        Without `evacuate`, the VMs stay where they are and are interrupted by a reboot. If the evacuation fails, XO enables the host again and the task fails. \
+        With `force: true` the host is disabled even if its VMs could not be evacuated, and the task still succeeds without telling whether they moved: check where they run before rebooting it. Re-enable the host with `EnableHost` when the maintenance is over.
 
         Required XO permission: the `disable` action on the host, and `evacuate` with `evacuate: true`. See the plugin documentation for the async model (`waitForCompletion`, `waitTimeout`)."""
 )
@@ -62,7 +63,8 @@ public class DisableHost extends AbstractHostAction {
     @Schema(
         title = "Ignore evacuation errors",
         description = """
-            With `evacuate: true`, keep going when some VM cannot be migrated instead of failing. Those VMs stay on the host. Defaults to `false`. Not allowed without `evacuate`."""
+            With `evacuate: true`, keep the host disabled when its VMs cannot be migrated instead of failing. Those VMs stay running on the host, and the task succeeds without telling \
+            whether any VM moved: check with `ListVms` (`$container`) before rebooting the host. Defaults to `false`. Not allowed without `evacuate`."""
     )
     @Builder.Default
     @PluginProperty(group = "advanced")
@@ -71,6 +73,11 @@ public class DisableHost extends AbstractHostAction {
     @Override
     protected String action() {
         return "disable";
+    }
+
+    @Override
+    protected boolean enabledAfter() {
+        return false;
     }
 
     @Override
@@ -87,6 +94,7 @@ public class DisableHost extends AbstractHostAction {
         body.put("evacuate", true);
         if (rForce) {
             body.put("force", true);
+            runContext.logger().warn("'force: true': XO disables the host even if its VMs cannot be evacuated, and this task does not tell whether they moved");
         }
         return body;
     }
