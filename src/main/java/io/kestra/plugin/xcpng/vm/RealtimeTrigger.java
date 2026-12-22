@@ -12,6 +12,7 @@ import io.kestra.core.models.triggers.TriggerContext;
 import io.kestra.core.models.triggers.TriggerEvaluationResult;
 import io.kestra.core.models.triggers.TriggerOutput;
 import io.kestra.core.models.triggers.TriggerService;
+import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.xcpng.XoClient;
 import io.kestra.plugin.xcpng.XoClientFactory;
@@ -35,10 +36,12 @@ import tech.vates.xenorchestra.client.ApiException;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 @SuperBuilder
 @ToString
@@ -61,7 +64,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
         and lists the VMs to report what changed while it was disconnected. A change seen both ways is reported once, and an event that may be older than the listing is checked with XO, so no older state is reported. \
         When `filter` is set, XO cannot apply it to the event stream, so each event that changes a watched field costs one extra request asking XO whether that VM matches.
 
-        Stopping or killing the trigger removes the subscription and closes the connection. A refused connection (`401`, `403`, `404`) or a refused subscription fails the trigger with XO's message instead of retrying forever.
+        A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a TLS error, or an invalid property) \
+        does not fail the trigger, because Kestra restarts a failed realtime trigger at once. It is logged once at `ERROR` with what to fix (again only when the message changes), and the trigger tries again every minute, so it recovers by itself once the cause is fixed. \
+        No execution is created for such a failure: check the trigger logs.
+
+        Stopping or killing the trigger removes the subscription and closes the connection.
 
         Required XO permission: read access to the VMs, as for the polling `Trigger`."""
 )
@@ -154,24 +161,28 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
     @ToString.Exclude
     private final transient CountDownLatch waitForTermination = new CountDownLatch(1);
 
+    // the wait after a failure that would repeat: only tests shorten it
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final transient AtomicReference<Duration> retryDelay = new AtomicReference<>(MAX_BACKOFF);
+
+    void retryDelay(Duration delay) {
+        retryDelay.set(delay);
+    }
+
+    // nothing here throws: Kestra restarts a realtime trigger that fails about once a second, so even an invalid property is retried by the listener
     @Override
-    public Publisher<TriggerEvaluationResult> eval(ConditionContext conditionContext, TriggerContext context) throws Exception {
+    public Publisher<TriggerEvaluationResult> eval(ConditionContext conditionContext, TriggerContext context) {
         var runContext = conditionContext.getRunContext();
-        var rPingTimeout = runContext.render(pingTimeout).as(Duration.class).orElse(DEFAULT_PING_TIMEOUT);
-        if (rPingTimeout.isZero() || rPingTimeout.isNegative()) {
-            throw new IllegalArgumentException("'pingTimeout' must be positive but was " + rPingTimeout);
-        }
-        var watch = VmWatch.of(runContext, this);
-        var rEventTypes = renderedEventTypes(runContext);
-        var connection = XoConnection.of(runContext, this);
         var logger = runContext.logger();
 
         return Flux.create(emitter -> {
             isRunning.set(true);
             emitter.onDispose(() -> isActive.set(false));
             try {
-                var listener = new Listener(connection, watch, rEventTypes, rPingTimeout, logger, emitter, conditionContext);
-                listener.listen();
+                new Listener(runContext, logger, emitter, conditionContext).listen();
                 emitter.complete();
             } catch (Throwable e) {
                 logger.error("The VM event stream cannot continue: {}", e.getMessage());
@@ -183,22 +194,29 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
     }
 
     private final class Listener {
-        private final XoConnection connection;
-        private final VmWatch watch;
-        private final Set<EventType> eventTypes;
-        private final Duration ping;
+        private final RunContext runContext;
         private final Logger logger;
         private final FluxSink<TriggerEvaluationResult> emitter;
         private final ConditionContext conditionContext;
+        private VmWatch watch;
+        private Set<EventType> eventTypes;
+        private Duration ping;
 
-        private Listener(XoConnection connection, VmWatch watch, Set<EventType> eventTypes, Duration ping, Logger logger, FluxSink<TriggerEvaluationResult> emitter, ConditionContext conditionContext) {
-            this.connection = connection;
-            this.watch = watch;
-            this.eventTypes = eventTypes;
-            this.ping = ping;
+        private Listener(RunContext runContext, Logger logger, FluxSink<TriggerEvaluationResult> emitter, ConditionContext conditionContext) {
+            this.runContext = runContext;
             this.logger = logger;
             this.emitter = emitter;
             this.conditionContext = conditionContext;
+        }
+
+        private void configure() throws Exception {
+            var rPingTimeout = runContext.render(pingTimeout).as(Duration.class).orElse(DEFAULT_PING_TIMEOUT);
+            if (rPingTimeout.isZero() || rPingTimeout.isNegative()) {
+                throw new IllegalArgumentException("'pingTimeout' must be positive but was " + rPingTimeout);
+            }
+            ping = rPingTimeout;
+            eventTypes = renderedEventTypes(runContext);
+            watch = VmWatch.of(runContext, RealtimeTrigger.this);
         }
 
         private boolean running() {
@@ -207,12 +225,20 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
 
         void listen() {
             var backoff = INITIAL_BACKOFF;
+            String reported = null;
             while (running()) {
                 var openedAt = System.nanoTime();
-                try (var client = XoClientFactory.create(connection);
-                     var stream = XoEventStream.open(client, COLLECTION, watch.fetchedFields(), ping, logger)) {
-                    sync(client);
-                    consume(client, stream);
+                try {
+                    // the watch holds the known VMs, so it is built once; the connection is rendered each time to pick up a fixed credential
+                    if (watch == null) {
+                        configure();
+                    }
+                    try (var client = XoClientFactory.create(XoConnection.of(runContext, RealtimeTrigger.this));
+                         var stream = XoEventStream.open(client, COLLECTION, watch.fetchedFields(), ping, logger)) {
+                        sync(client);
+                        reported = null;
+                        consume(client, stream);
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     isActive.set(false);
@@ -226,6 +252,19 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     logger.warn("Lost the Xen Orchestra event stream: {}. Reconnecting in {}", e.getMessage(), backoff);
                     pause(backoff);
                     backoff = backoff.multipliedBy(2).compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff.multipliedBy(2);
+                } catch (Exception e) {
+                    if (!running()) {
+                        return;
+                    }
+                    var message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+                    var delay = retryDelay.get();
+                    if (message.equals(reported)) {
+                        logger.debug("The VM event trigger still cannot run: {}", message);
+                    } else {
+                        logger.error("The VM event trigger cannot run: {}. Retrying every {} until this is fixed", message, delay);
+                        reported = message;
+                    }
+                    pause(delay);
                 }
             }
         }

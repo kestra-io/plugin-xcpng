@@ -25,9 +25,11 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.not;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 class RealtimeTriggerTest extends AbstractXoStubTest {
     private static final Duration WAIT = Duration.ofSeconds(15);
@@ -36,6 +38,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     private final List<TriggerEvaluationResult> results = new CopyOnWriteArrayList<>();
     private final List<Throwable> errors = new CopyOnWriteArrayList<>();
     private final AtomicBoolean completed = new AtomicBoolean();
+    private final List<String> logs = new CopyOnWriteArrayList<>();
     private XoEventsStub events;
     private RealtimeTrigger running;
     private Thread listener;
@@ -72,7 +75,9 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     private void start(RealtimeTrigger trigger) throws Exception {
         running = trigger;
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
-        var publisher = trigger.eval(mock.getKey(), mock.getValue().context());
+        var runContext = spy(mock.getKey().getRunContext());
+        doReturn(recordingLogger(logs)).when(runContext).logger();
+        var publisher = trigger.eval(mock.getKey().withRunContext(runContext), mock.getValue().context());
         // the publisher blocks the subscribing thread for as long as the trigger lives
         listener = Thread.ofPlatform().name("test-listener").start(() -> Flux.from(publisher).subscribe(results::add, errors::add, () -> completed.set(true)));
     }
@@ -301,39 +306,136 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         assertThat(stub.requests("DELETE", "/events/conn-1/subscriptions/VM"), hasSize(1));
     }
 
-    @Test
-    void refused_credentials_fail_the_trigger_with_xo_s_message_instead_of_retrying() throws Exception {
-        stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
-        var trigger = RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).build();
+    private RealtimeTrigger unstubbedStream() {
+        stub.on("GET", "/vms", request -> vms.get());
+        return RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).build();
+    }
 
-        start(trigger);
-        Eventually.await("the trigger to fail", WAIT, () -> !errors.isEmpty());
+    private List<String> logs(String level) {
+        return logs.stream().filter(line -> line.startsWith(level + ": ")).toList();
+    }
 
-        assertThat(errors.getFirst(), instanceOf(IllegalStateException.class));
-        assertThat(errors.getFirst().getMessage(), containsString("HTTP 403"));
-        assertThat(errors.getFirst().getMessage(), containsString("ACLs"));
-        Thread.sleep(1500);
-        assertThat(stub.requests("GET", "/events"), hasSize(1));
+    private void assertStillRunning() {
+        assertThat(errors, empty());
+        assertThat(completed.get(), is(false));
     }
 
     @Test
-    void a_ping_timeout_that_is_not_positive_is_refused_up_front() throws Exception {
-        var trigger = trigger().pingTimeout(prop(Duration.ZERO)).build();
-        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+    void refused_credentials_are_logged_once_and_not_retried_at_once() throws Exception {
+        stub.on("GET", "/events", Response.json(401, "{\"error\":\"unauthorized\"}"));
 
-        var e = assertThrows(IllegalArgumentException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
+        start(unstubbedStream());
+        Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
+        Thread.sleep(2500);
 
-        assertThat(e.getMessage(), containsString("'pingTimeout' must be positive"));
+        assertStillRunning();
+        assertThat(stub.requests("GET", "/events"), hasSize(1));
+        assertThat(logs("error"), hasSize(1));
+        assertThat(logs("error").getFirst(), containsString("HTTP 401"));
+        assertThat(logs("error").getFirst(), containsString("PT1M"));
+    }
+
+    @Test
+    void a_repeated_refusal_is_logged_at_error_once_and_the_trigger_fires_once_xo_accepts_it() throws Exception {
+        stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
+        var trigger = unstubbedStream();
+        trigger.retryDelay(Duration.ofMillis(200));
+
+        start(trigger);
+        Eventually.await("several attempts", WAIT, () -> stub.requests("GET", "/events").size() >= 3);
+
+        assertStillRunning();
+        assertThat(logs("error"), hasSize(1));
+        assertThat(logs("error").getFirst(), containsString("ACLs"));
+        assertThat(logs("debug").stream().filter(line -> line.contains("still cannot run")).toList(), not(empty()));
+
+        events = XoEventsStub.on(stub).heartbeat();
+        var connection = startAndAwaitReady(trigger, 0, 1);
+        connection.send("add", vm("vm-2", "web-02", "Running"));
+        awaitResults(1);
+
+        assertThat(summary(), contains("ADD:vm-2"));
+        assertThat(logs("error"), hasSize(1));
+        assertStillRunning();
+    }
+
+    @Test
+    void a_refused_first_listing_is_retried_and_the_trigger_recovers() throws Exception {
+        var trigger = trigger().build();
+        trigger.retryDelay(Duration.ofMillis(200));
+        vms.set(Response.json(403, "{\"error\":\"forbidden\"}"));
+
+        start(trigger);
+        Eventually.await("several listings", WAIT, () -> stub.requests("GET", "/vms").size() >= 2);
+        assertStillRunning();
+        assertThat(logs("error"), hasSize(1));
+
+        vms.set(vmList(vm("vm-1", "web-01", "Running")));
+        Eventually.await("the baseline", WAIT, () -> logs("info").stream().anyMatch(line -> line.contains("Watching 1 VM(s)")));
+        settle();
+        events.connections().getLast().send("add", vm("vm-2", "web-02", "Running"));
+        awaitResults(1);
+
+        assertThat(summary(), contains("ADD:vm-2"));
+    }
+
+    @Test
+    void a_different_failure_is_logged_again() throws Exception {
+        stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
+        var trigger = unstubbedStream();
+        trigger.retryDelay(Duration.ofMillis(200));
+
+        start(trigger);
+        Eventually.await("the first failure", WAIT, () -> logs("error").size() == 1);
+        stub.on("GET", "/events", Response.json(401, "{\"error\":\"unauthorized\"}"));
+        Eventually.await("the second failure", WAIT, () -> logs("error").size() == 2);
+
+        assertThat(logs("error").getLast(), containsString("HTTP 401"));
+    }
+
+    @Test
+    void stopping_during_the_long_wait_after_a_refusal_ends_the_publisher_promptly() throws Exception {
+        stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
+        start(unstubbedStream());
+        Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
+
+        running.stop();
+
+        Eventually.await("the publisher to complete", Duration.ofSeconds(3), completed::get);
+        assertThat(errors, empty());
+    }
+
+    @Test
+    void killing_during_the_long_wait_after_a_refusal_returns_promptly() throws Exception {
+        stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
+        start(unstubbedStream());
+        Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
+
+        var before = System.nanoTime();
+        running.kill();
+
+        assertThat(Duration.ofNanos(System.nanoTime() - before), lessThan(Duration.ofSeconds(3)));
+        Eventually.await("the publisher to complete", Duration.ofSeconds(3), completed::get);
+        assertThat(errors, empty());
+    }
+
+    @Test
+    void a_ping_timeout_that_is_not_positive_is_logged_without_calling_xo() throws Exception {
+        start(trigger().pingTimeout(prop(Duration.ZERO)).build());
+        Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
+
+        assertStillRunning();
+        assertThat(logs("error").getFirst(), containsString("'pingTimeout' must be positive"));
         assertThat(stub.requests(), empty());
     }
 
     @Test
-    void an_unsafe_name_pattern_is_refused_up_front_like_the_polling_trigger() throws Exception {
-        var trigger = trigger().nameRegex(prop("(a+)+$")).build();
-        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+    void an_unsafe_name_pattern_is_logged_without_calling_xo() throws Exception {
+        start(trigger().nameRegex(prop("(a+)+$")).build());
+        Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
 
-        var e = assertThrows(IllegalArgumentException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
-
-        assertThat(e.getMessage(), containsString("Invalid 'nameRegex'"));
+        assertStillRunning();
+        assertThat(logs("error").getFirst(), containsString("Invalid 'nameRegex'"));
+        assertThat(stub.requests(), empty());
     }
 }
