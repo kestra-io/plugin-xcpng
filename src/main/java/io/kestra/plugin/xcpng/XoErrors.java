@@ -61,7 +61,7 @@ public final class XoErrors {
 
         var message = new StringBuilder("Xen Orchestra call '").append(action).append("' failed with HTTP ").append(code);
         if (StringUtils.isNotBlank(e.getResponseBody())) {
-            message.append(": ").append(withXapiHint(singleLine(e.getResponseBody())));
+            message.append(": ").append(StringUtils.removeEnd(withXapiHint(singleLine(e.getResponseBody())), "."));
         }
         message.append(". ").append(hint(code));
         if (code >= 300 && code < 400 && e.getResponseHeaders() != null) {

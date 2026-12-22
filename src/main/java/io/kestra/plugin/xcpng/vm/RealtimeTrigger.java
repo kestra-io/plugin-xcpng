@@ -62,6 +62,9 @@ import java.util.concurrent.atomic.AtomicReference;
         On start it lists the VMs once as the baseline, and does not fire for them. XO pings every 30 seconds: when nothing at all arrives for `pingTimeout`, \
         or when the connection drops (XO also cuts a client that reads too slowly), the trigger reconnects with a growing delay (1 second, up to 1 minute), subscribes again, \
         and lists the VMs to report what changed while it was disconnected. A change seen both ways is reported once, and an event that may be older than the listing is checked with XO, so no older state is reported. \
+        A VM is reported as `ADD` within a few seconds of its creation: the trigger also subscribes to its `type`, which is not part of the output unless listed in `fields`. \
+        A forced stop goes `Running`, `Paused`, then `Halted` on XO, so watching `power_state` reports two `UPDATE`s for that one stop.
+
         When `filter` is set, XO cannot apply it to the event stream, so each event that changes a watched field costs one extra request asking XO whether that VM matches.
 
         A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a TLS error, or an invalid property) \
@@ -210,7 +213,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
         }
 
         private void configure() throws Exception {
-            var rPingTimeout = runContext.render(pingTimeout).as(Duration.class).orElse(DEFAULT_PING_TIMEOUT);
+            var rPingTimeout = runContext.render(XoConnection.uncached(pingTimeout)).as(Duration.class).orElse(DEFAULT_PING_TIMEOUT);
             if (rPingTimeout.isZero() || rPingTimeout.isNegative()) {
                 throw new IllegalArgumentException("'pingTimeout' must be positive but was " + rPingTimeout);
             }
@@ -229,12 +232,13 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
             while (running()) {
                 var openedAt = System.nanoTime();
                 try {
-                    // the watch holds the known VMs, so it is built once; the connection is rendered each time to pick up a fixed credential
-                    if (watch == null) {
+                    // the watch holds the known VMs, so it is kept once it has them; until then, and for the connection always,
+                    // properties are rendered on each attempt to pick up a fixed value
+                    if (watch == null || !watch.hasBaseline()) {
                         configure();
                     }
                     try (var client = XoClientFactory.create(XoConnection.of(runContext, RealtimeTrigger.this));
-                         var stream = XoEventStream.open(client, COLLECTION, watch.fetchedFields(), ping, logger)) {
+                         var stream = XoEventStream.open(client, COLLECTION, watch.subscribedFields(), ping, logger)) {
                         sync(client);
                         reported = null;
                         consume(client, stream);
@@ -249,14 +253,14 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     if (Duration.ofNanos(System.nanoTime() - openedAt).compareTo(STABLE_AFTER) >= 0) {
                         backoff = INITIAL_BACKOFF;
                     }
-                    logger.warn("Lost the Xen Orchestra event stream: {}. Reconnecting in {}", e.getMessage(), backoff);
+                    logger.warn("Lost the Xen Orchestra event stream: {}. Reconnecting in {}", withoutPeriod(e.getMessage()), backoff);
                     pause(backoff);
                     backoff = backoff.multipliedBy(2).compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff.multipliedBy(2);
                 } catch (Exception e) {
                     if (!running()) {
                         return;
                     }
-                    var message = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+                    var message = withoutPeriod(Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
                     var delay = retryDelay.get();
                     if (message.equals(reported)) {
                         logger.debug("The VM event trigger still cannot run: {}", message);
@@ -333,6 +337,11 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                 }
             }
         }
+    }
+
+    // for a message that a log line follows with its own period
+    private static String withoutPeriod(String message) {
+        return StringUtils.removeEnd(message, ".");
     }
 
     /**

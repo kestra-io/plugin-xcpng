@@ -1,6 +1,11 @@
 package io.kestra.plugin.xcpng.vm;
 
 import io.kestra.core.models.triggers.TriggerEvaluationResult;
+import io.kestra.core.storages.kv.KVValueAndMetadata;
+import io.kestra.core.scheduler.model.TriggerState;
+import io.kestra.core.models.property.Property;
+import com.fasterxml.jackson.core.type.TypeReference;
+import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
@@ -24,6 +29,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
@@ -73,8 +79,11 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     }
 
     private void start(RealtimeTrigger trigger) throws Exception {
+        start(trigger, TestsUtils.mockTrigger(runContextFactory, trigger));
+    }
+
+    private void start(RealtimeTrigger trigger, Map.Entry<ConditionContext, TriggerState> mock) throws Exception {
         running = trigger;
-        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         var runContext = spy(mock.getKey().getRunContext());
         doReturn(recordingLogger(logs)).when(runContext).logger();
         var publisher = trigger.eval(mock.getKey().withRunContext(runContext), mock.getValue().context());
@@ -142,7 +151,78 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
 
         var body = JacksonMapper.toMap(stub.requests("POST", "/events/" + connection.id() + "/subscriptions").getFirst().body());
 
-        assertThat(body, is(Map.of("collection", "VM", "fields", List.of("power_state", "tags", "id", "name_label"))));
+        assertThat(body, is(Map.of("collection", "VM", "fields", List.of("power_state", "tags", "id", "name_label", "type"))));
+    }
+
+    // what XO 6.11 sends for `create_vm`: nothing but an `add` and a `remove` on VM-template, then an `update` on VM
+    private static void sendCreateVm(XoEventsStub.Connection connection) {
+        var template = "{\"$subscription\":\"VM-template\",\"id\":\"vm-9\",\"name_label\":\"web-09\",\"power_state\":\"Halted\",\"type\":\"VM-template\"}";
+        connection.send("add", template);
+        connection.send("remove", template);
+        connection.send("update", xoVm("Halted"));
+    }
+
+    private static String xoVm(String power) {
+        return "{\"$subscription\":\"VM\",\"id\":\"vm-9\",\"name_label\":\"web-09\",\"power_state\":\"" + power + "\",\"type\":\"VM\"}";
+    }
+
+    @Test
+    void a_vm_made_by_create_vm_is_added_once_and_its_first_change_is_an_update() throws Exception {
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+
+        sendCreateVm(connection);
+        connection.send("update", xoVm("Running"));
+        awaitResults(2);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("ADD:vm-9", "UPDATE:vm-9"));
+        assertThat(variables(results.getFirst()).get("vm"), is(Map.of("id", "vm-9", "name_label", "web-09", "power_state", "Halted")));
+        var subscription = stub.requests("POST", "/events/" + connection.id() + "/subscriptions").getFirst();
+        assertThat((List<Object>) JacksonMapper.toMap(subscription.body()).get("fields"), hasItem("type"));
+    }
+
+    @Test
+    void a_refused_token_that_is_fixed_in_the_kv_store_is_used_by_the_next_attempt() throws Exception {
+        stub.on("GET", "/events", Response.json(401, "{\"error\":\"unauthorized\"}"));
+        var trigger = RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName())
+            .url(prop(stub.url())).token(parsed("{{ kv('XO_TOKEN') }}")).build();
+        trigger.retryDelay(Duration.ofMillis(200));
+        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+        var kv = mock.getKey().getRunContext().namespaceKv(mock.getValue().context().getNamespace());
+        kv.put("XO_TOKEN", new KVValueAndMetadata(null, "revoked-token"));
+
+        start(trigger, mock);
+        Eventually.await("the refused attempt", WAIT, () -> sentToken("revoked-token"));
+        kv.put("XO_TOKEN", new KVValueAndMetadata(null, "new-token"));
+
+        Eventually.await("an attempt with the new token", WAIT, () -> sentToken("new-token"));
+        assertThat(logs("error").getFirst(), not(containsString("..")));
+    }
+
+    @Test
+    void a_name_pattern_that_is_fixed_in_the_kv_store_is_used_by_the_next_attempt() throws Exception {
+        var trigger = trigger().nameRegex(parsed("{{ kv('NAME_PATTERN') }}")).build();
+        trigger.retryDelay(Duration.ofMillis(200));
+        var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
+        var kv = mock.getKey().getRunContext().namespaceKv(mock.getValue().context().getNamespace());
+        kv.put("NAME_PATTERN", new KVValueAndMetadata(null, "(a+)+$"));
+
+        start(trigger, mock);
+        Eventually.await("the refused pattern", WAIT, () -> !logs("error").isEmpty());
+        kv.put("NAME_PATTERN", new KVValueAndMetadata(null, "^web-"));
+
+        Eventually.await("the baseline", WAIT, () -> logs("info").stream().anyMatch(line -> line.contains("Watching 0 VM(s)")));
+    }
+
+    // as read from a flow: unlike `Property.ofExpression`, such a property keeps its first rendered value
+    private static Property<String> parsed(String expression) {
+        return JacksonMapper.ofJson().convertValue(expression, new TypeReference<>() {
+        });
+    }
+
+    private boolean sentToken(String token) {
+        return stub.requests("GET", "/events").stream().anyMatch(request -> request.header("Cookie").contains(token));
     }
 
     @Test

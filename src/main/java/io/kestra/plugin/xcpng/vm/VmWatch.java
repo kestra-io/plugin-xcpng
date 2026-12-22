@@ -10,6 +10,7 @@ import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.utils.RegexUtils;
 import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoClient;
+import io.kestra.plugin.xcpng.XoConnection;
 import io.kestra.plugin.xcpng.XoItems;
 import io.kestra.plugin.xcpng.XoLists;
 import io.kestra.plugin.xcpng.vm.AbstractVmTrigger.Change;
@@ -67,9 +68,9 @@ final class VmWatch {
 
     static VmWatch of(RunContext runContext, AbstractVmTrigger trigger) throws Exception {
         var rFields = requestedFields(runContext, trigger);
-        var rNameRegex = runContext.render(trigger.getNameRegex()).as(String.class).orElse(null);
+        var rNameRegex = runContext.render(XoConnection.uncached(trigger.getNameRegex())).as(String.class).orElse(null);
         var namePattern = compileNamePattern(rNameRegex);
-        var rFilter = runContext.render(trigger.getFilter()).as(String.class).orElse(null);
+        var rFilter = runContext.render(XoConnection.uncached(trigger.getFilter())).as(String.class).orElse(null);
 
         var fetched = new LinkedHashSet<>(rFields);
         if (namePattern != null) {
@@ -109,6 +110,14 @@ final class VmWatch {
     // `name_label` is fetched on top of the watched fields when it is only needed to match `nameRegex`
     List<String> fetchedFields() {
         return List.copyOf(fetched);
+    }
+
+    // XO sends no `add` for a VM made by `create_vm`, only an `update` if a subscribed field changed: `type` does, a few
+    // seconds after the creation. Not watched unless requested, so it stays out of the output and of the comparison
+    List<String> subscribedFields() {
+        var subscribed = new LinkedHashSet<>(fetched);
+        subscribed.add("type");
+        return List.copyOf(subscribed);
     }
 
     // a different signature means the watch changed: the stored polling baseline no longer applies
@@ -220,6 +229,11 @@ final class VmWatch {
      * close to the last answer of XO to tell that it is not older (queued while a resync listed the VMs).
      */
     Optional<Change> apply(XoClient client, String eventName, JsonNode data, long receivedAt) throws ApiException {
+        // a VM starts as a template while being created: what XO says about another collection is not about a VM
+        var collection = data.path("$subscription");
+        if (collection.isTextual() && !"VM".equals(collection.asText())) {
+            return Optional.empty();
+        }
         var id = idOf(data);
         if (id == null) {
             logger.debug("Ignoring a '{}' event without a VM id", eventName);
