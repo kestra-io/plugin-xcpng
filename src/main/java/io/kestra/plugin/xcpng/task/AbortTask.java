@@ -98,6 +98,9 @@ public class AbortTask extends AbstractXoTask implements RunnableTask<VoidOutput
             try {
                 result = waiter.awaitEnd(rTaskId, rTimeout);
             } catch (XoTaskWaiter.TimeoutException e) {
+                if (e.isUnreachable()) {
+                    throw new IllegalStateException("Abort was requested for Xen Orchestra task '" + rTaskId + "' but its outcome could not be read. " + e.getMessage());
+                }
                 throw new IllegalStateException(
                     "Abort was requested for Xen Orchestra task '" + rTaskId + "' but it is still running after " + rTimeout
                         + ": XO did not honor the abort, or did not finish in time. Check the task in Xen Orchestra, or use WaitForTask to keep waiting."

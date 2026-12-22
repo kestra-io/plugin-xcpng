@@ -7,7 +7,6 @@ import org.slf4j.Logger;
 import tech.vates.xenorchestra.client.ApiClient;
 import tech.vates.xenorchestra.client.ApiException;
 
-import javax.net.ssl.SSLException;
 import java.io.BufferedReader;
 import java.io.EOFException;
 import java.io.IOException;
@@ -297,17 +296,13 @@ public final class XoEventStream implements AutoCloseable {
         return new IOException(translated.getMessage(), e);
     }
 
-    // redirects (not followed) and client errors repeat (401, 403, 404 on an old XO, 400...), except a request timeout and a throttling; so does a TLS failure
+    // redirects (not followed) and client errors repeat (401, 403, 404 on an old XO, 400...), except a request timeout and a throttling; so do a
+    // 501 (the endpoint is not implemented) and a TLS failure
     private static boolean isFatal(ApiException e) {
         var code = e.getCode();
         if (code == 0) {
-            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                if (cause instanceof SSLException) {
-                    return true;
-                }
-            }
-            return false;
+            return XoErrors.isTlsFailure(e);
         }
-        return code >= 300 && code < 500 && code != 408 && code != 429;
+        return code == 501 || code >= 300 && code < 500 && code != 408 && code != 429;
     }
 }

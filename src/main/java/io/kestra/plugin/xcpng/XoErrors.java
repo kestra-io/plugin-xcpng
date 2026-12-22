@@ -142,6 +142,16 @@ public final class XoErrors {
         };
     }
 
+    // a TLS failure has no HTTP status, like a lost connection, but a retry cannot fix it
+    static boolean isTlsFailure(ApiException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SSLException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String rootCause(Throwable e) {
         var root = e;
         while (root.getCause() != null) {

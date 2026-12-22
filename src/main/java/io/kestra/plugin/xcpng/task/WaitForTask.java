@@ -66,7 +66,7 @@ public class WaitForTask extends AbstractXoTask implements RunnableTask<WaitForT
     @PluginProperty(group = "main")
     private Property<String> taskId;
 
-    @Schema(title = "Maximum wait", description = "How long to wait for the XO task. Defaults to 30 minutes. When it expires the Kestra task fails and the XO task keeps running.")
+    @Schema(title = "Maximum wait", description = "How long to wait for the XO task. Defaults to 30 minutes. When it expires the Kestra task fails and the XO task keeps running. An XO that is unreachable or answers `502`, `503` or `504` is retried for up to 5 minutes in a row before the task fails.")
     @Builder.Default
     @PluginProperty(group = "execution")
     private Property<Duration> waitTimeout = Property.ofValue(Duration.ofMinutes(30));

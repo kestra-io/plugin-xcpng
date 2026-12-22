@@ -65,9 +65,15 @@ import java.util.concurrent.atomic.AtomicReference;
         A VM is reported as `ADD` within a few seconds of its creation: the trigger also subscribes to its `type`, which is not part of the output unless listed in `fields`. \
         A forced stop goes `Running`, `Paused`, then `Halted` on XO, so watching `power_state` reports two `UPDATE`s for that one stop.
 
-        When `filter` is set, XO cannot apply it to the event stream, so each event that changes a watched field costs one extra request asking XO whether that VM matches.
+        When `filter` is set, XO cannot apply it to the event stream, so each event that changes a watched field costs one extra request asking XO whether that VM matches. \
+        The fields a filter reads are not subscribed to unless they are also in `fields`, so the trigger then lists the VMs again every minute as well: \
+        a change of a filter field that is not in `fields` is only seen at the next listing, up to a minute later, and a VM that starts matching and then changes before that listing is reported as `ADD`, not `UPDATE`. \
+        Put the filter's fields in `fields` to avoid this delay.
 
-        A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a TLS error, or an invalid property) \
+        On Kestra 2.0.16 and 2.1.1 (where this was observed), saving a flow whose realtime trigger did not change starts a second listener without stopping the first, so each event runs the flow twice until the worker restarts. \
+        This is Kestra core behaviour, also seen with the Redis realtime trigger.
+
+        A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` or `501` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a TLS error, or an invalid property) \
         does not fail the trigger, because Kestra restarts a failed realtime trigger at once. It is logged once at `ERROR` with what to fix (again only when the message changes), and the trigger tries again every minute, so it recovers by itself once the cause is fixed. \
         No execution is created for such a failure: check the trigger logs.
 
@@ -115,6 +121,7 @@ import java.util.concurrent.atomic.AtomicReference;
                       - id
                       - name_label
                       - power_state
+                      - tags
                     nameRegex: "^web-"
                     eventType:
                       - UPDATE
@@ -135,12 +142,15 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
     // a connection that lasted this long was healthy: a later drop starts the backoff over
     private static final Duration STABLE_AFTER = Duration.ofSeconds(30);
     private static final Duration POLL = Duration.ofMillis(500);
-    private static final Duration KILL_WAIT = Duration.ofSeconds(15);
+    private static final Duration KILL_WAIT = Duration.ofSeconds(5);
+    private static final Duration XO_PING_INTERVAL = Duration.ofSeconds(30);
+    // XO sends no event for a change of a field that only the filter reads: listing again is how it gets seen
+    private static final Duration FILTER_RESYNC_INTERVAL = Duration.ofMinutes(1);
 
     @Schema(
         title = "Ping timeout",
         description = """
-            How long the stream may stay completely silent before the connection is considered dead and reopened. XO pings every 30 seconds, so keep this above that. \
+            How long the stream may stay completely silent before the connection is considered dead and reopened. XO pings every 30 seconds, so it must be longer than 30 seconds. \
             Defaults to 90 seconds."""
     )
     @PluginProperty(group = "advanced")
@@ -175,6 +185,39 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
         retryDelay.set(delay);
     }
 
+    // how often the VMs are listed again when a `filter` is set: only tests shorten it
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final transient AtomicReference<Duration> resyncInterval = new AtomicReference<>(FILTER_RESYNC_INTERVAL);
+
+    void resyncInterval(Duration interval) {
+        resyncInterval.set(interval);
+    }
+
+    // how long a synced connection lasts before a drop starts the backoff over: only tests shorten it
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final transient AtomicReference<Duration> stableAfter = new AtomicReference<>(STABLE_AFTER);
+
+    void stableAfter(Duration duration) {
+        stableAfter.set(duration);
+    }
+
+    // `pingTimeout` must be longer than this: only tests lower it
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final transient AtomicReference<Duration> pingTimeoutFloor = new AtomicReference<>(XO_PING_INTERVAL);
+
+    void pingTimeoutFloor(Duration floor) {
+        pingTimeoutFloor.set(floor);
+    }
+
     // nothing here throws: Kestra restarts a realtime trigger that fails about once a second, so even an invalid property is retried by the listener
     @Override
     public Publisher<TriggerEvaluationResult> eval(ConditionContext conditionContext, TriggerContext context) {
@@ -196,6 +239,10 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
         });
     }
 
+    private enum Listing {
+        ON_CONNECT, AFTER_OVERFLOW, PERIODIC
+    }
+
     private final class Listener {
         private final RunContext runContext;
         private final Logger logger;
@@ -214,8 +261,10 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
 
         private void configure() throws Exception {
             var rPingTimeout = runContext.render(XoConnection.uncached(pingTimeout)).as(Duration.class).orElse(DEFAULT_PING_TIMEOUT);
-            if (rPingTimeout.isZero() || rPingTimeout.isNegative()) {
-                throw new IllegalArgumentException("'pingTimeout' must be positive but was " + rPingTimeout);
+            var floor = pingTimeoutFloor.get();
+            if (rPingTimeout.compareTo(floor) <= 0) {
+                throw new IllegalArgumentException("'pingTimeout' must be longer than " + floor + " but was " + rPingTimeout
+                    + ": Xen Orchestra only pings every " + XO_PING_INTERVAL.toSeconds() + " seconds, so a shorter one drops healthy connections");
             }
             ping = rPingTimeout;
             eventTypes = renderedEventTypes(runContext);
@@ -230,7 +279,8 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
             var backoff = INITIAL_BACKOFF;
             String reported = null;
             while (running()) {
-                var openedAt = System.nanoTime();
+                // set once subscribed and listed: an attempt that never got there was not a healthy connection
+                Long syncedAt = null;
                 try {
                     // the watch holds the known VMs, so it is kept once it has them; until then, and for the connection always,
                     // properties are rendered on each attempt to pick up a fixed value
@@ -239,7 +289,8 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     }
                     try (var client = XoClientFactory.create(XoConnection.of(runContext, RealtimeTrigger.this));
                          var stream = XoEventStream.open(client, COLLECTION, watch.subscribedFields(), ping, logger)) {
-                        sync(client);
+                        sync(client, Listing.ON_CONNECT);
+                        syncedAt = System.nanoTime();
                         reported = null;
                         consume(client, stream);
                     }
@@ -250,7 +301,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     if (!running()) {
                         return;
                     }
-                    if (Duration.ofNanos(System.nanoTime() - openedAt).compareTo(STABLE_AFTER) >= 0) {
+                    if (syncedAt != null && Duration.ofNanos(System.nanoTime() - syncedAt).compareTo(stableAfter.get()) >= 0) {
                         backoff = INITIAL_BACKOFF;
                     }
                     logger.warn("Lost the Xen Orchestra event stream: {}. Reconnecting in {}", withoutPeriod(e.getMessage()), backoff);
@@ -275,14 +326,24 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
 
         // the stream is already subscribed: what changes from here on is queued. VmWatch does not trust the events
         // queued before this listing, which may describe an older state than the one just reported
-        private void sync(XoClient client) throws IOException {
+        private void sync(XoClient client, Listing listing) throws IOException {
             try {
                 if (!watch.hasBaseline()) {
                     logger.info("Watching {} VM(s), listening for Xen Orchestra events", watch.baseline(client));
                     return;
                 }
                 var changes = watch.resync(client);
-                logger.info("Reconnected to the Xen Orchestra event stream, {} VM change(s) happened in the meantime", changes.size());
+                switch (listing) {
+                    case ON_CONNECT -> logger.info("Reconnected to the Xen Orchestra event stream, {} VM change(s) happened in the meantime", changes.size());
+                    case AFTER_OVERFLOW -> logger.info("Caught up after the dropped events, {} VM change(s) found", changes.size());
+                    case PERIODIC -> {
+                        if (changes.isEmpty()) {
+                            logger.debug("Periodic listing of the filtered VMs: no change");
+                        } else {
+                            logger.info("Periodic listing of the filtered VMs found {} change(s)", changes.size());
+                        }
+                    }
+                }
                 changes.forEach(this::emit);
             } catch (ApiException e) {
                 throw XoEventStream.failure("list /vms", e, StringUtils.isNotBlank(watch.filter()));
@@ -292,14 +353,15 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
         private void consume(XoClient client, XoEventStream stream) throws IOException, InterruptedException {
             while (running()) {
                 var event = stream.next(POLL);
-                if (event == null) {
-                    continue;
-                }
-                if (XoEventStream.OVERFLOW.equals(event.name())) {
+                if (event != null && XoEventStream.OVERFLOW.equals(event.name())) {
                     logger.warn("Events were dropped because they arrived faster than they were handled: listing the VMs again to catch up");
-                    sync(client);
-                } else if (!"init".equals(event.name())) {
+                    sync(client, Listing.AFTER_OVERFLOW);
+                } else if (event != null && !"init".equals(event.name())) {
                     handle(client, event);
+                }
+                // checked after every event too, so that a busy stream does not hold the listing back
+                if (StringUtils.isNotBlank(watch.filter()) && watch.sinceListed().compareTo(resyncInterval.get()) >= 0) {
+                    sync(client, Listing.PERIODIC);
                 }
             }
         }

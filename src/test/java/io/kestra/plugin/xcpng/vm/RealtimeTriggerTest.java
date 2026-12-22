@@ -29,6 +29,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
@@ -293,6 +294,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         vms.set(vmList(vm("vm-1", "web-01", "Running")));
         // no heartbeat: the first connection goes quiet, which is what a proxy cutting the stream looks like
         var trigger = trigger(false).pingTimeout(prop(Duration.ofSeconds(3))).build();
+        trigger.pingTimeoutFloor(Duration.ZERO);
         var first = ready(trigger);
         assertThat(first.id(), is("conn-1"));
 
@@ -505,8 +507,127 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
 
         assertStillRunning();
-        assertThat(logs("error").getFirst(), containsString("'pingTimeout' must be positive"));
+        assertThat(logs("error").getFirst(), containsString("'pingTimeout' must be longer than PT30S"));
         assertThat(stub.requests(), empty());
+    }
+
+    @Test
+    void a_ping_timeout_of_the_ping_interval_is_refused() throws Exception {
+        start(trigger().pingTimeout(prop(Duration.ofSeconds(30))).build());
+        Eventually.await("the failure to be logged", WAIT, () -> !logs("error").isEmpty());
+
+        assertStillRunning();
+        assertThat(logs("error").getFirst(), containsString("'pingTimeout' must be longer than PT30S but was PT30S"));
+        assertThat(stub.requests(), empty());
+    }
+
+    @Test
+    void a_ping_timeout_just_over_the_ping_interval_is_accepted() throws Exception {
+        ready(trigger().pingTimeout(prop(Duration.ofSeconds(31))).build());
+
+        assertThat(logs("error"), empty());
+    }
+
+    private static String taggedVm(String power) {
+        return "{\"id\":\"vm-1\",\"name_label\":\"web-01\",\"power_state\":\"" + power + "\"}";
+    }
+
+    private long listingsOfAllVms() {
+        return stub.requests("GET", "/vms").stream()
+            .map(request -> URLDecoder.decode(request.query(), StandardCharsets.UTF_8))
+            .filter(query -> !query.contains("id:"))
+            .count();
+    }
+
+    @Test
+    void a_vm_that_starts_matching_through_an_unwatched_field_is_listed_again_and_its_next_change_is_an_update() throws Exception {
+        var trigger = trigger().filter(prop("tags:prod")).eventType(prop(List.of(Trigger.EventType.UPDATE))).build();
+        trigger.resyncInterval(Duration.ofMillis(300));
+        var connection = ready(trigger);
+
+        // tagged: XO sends no event, `tags` is not subscribed to
+        vms.set(vmList(taggedVm("Running")));
+        Eventually.await("the VM to be listed", WAIT, () -> logs("info").stream().anyMatch(line -> line.contains("found 1 change(s)")));
+        settle();
+        vms.set(vmList(taggedVm("Halted")));
+        connection.send("update", taggedVm("Halted"));
+        awaitResults(1);
+        Thread.sleep(800);
+
+        assertThat(summary(), contains("UPDATE:vm-1"));
+        assertThat(events.connections(), hasSize(1));
+    }
+
+    @Test
+    void a_vm_that_stops_matching_through_an_unwatched_field_is_removed_without_any_event_or_reconnect() throws Exception {
+        vms.set(vmList(taggedVm("Running")));
+        var trigger = trigger().filter(prop("tags:prod")).build();
+        trigger.resyncInterval(Duration.ofMillis(300));
+        ready(trigger);
+
+        vms.set(vmList());
+        awaitResults(1);
+        Thread.sleep(800);
+
+        assertThat(summary(), contains("REMOVE:vm-1"));
+        assertThat(events.connections(), hasSize(1));
+        assertThat(logs("debug"), hasItem("debug: Periodic listing of the filtered VMs: no change"));
+    }
+
+    @Test
+    void a_busy_stream_does_not_hold_the_periodic_listing_back() throws Exception {
+        vms.set(vmList(taggedVm("Running")));
+        var trigger = trigger().filter(prop("tags:prod")).build();
+        trigger.resyncInterval(Duration.ofMillis(500));
+        var connection = ready(trigger);
+        var before = listingsOfAllVms();
+
+        // events closer together than the wait for the next one, so the stream is never idle
+        var deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (System.nanoTime() < deadline) {
+            connection.send("update", taggedVm("Running"));
+            Thread.sleep(50);
+        }
+
+        assertThat(listingsOfAllVms(), greaterThan(before + 1));
+    }
+
+    @Test
+    void without_a_filter_the_vms_are_not_listed_periodically() throws Exception {
+        var trigger = trigger().build();
+        trigger.resyncInterval(Duration.ofMillis(100));
+        ready(trigger);
+
+        Thread.sleep(1500);
+
+        assertThat(stub.requests("GET", "/vms"), hasSize(1));
+    }
+
+    @Test
+    void only_a_connection_that_was_synced_long_enough_starts_the_backoff_over() throws Exception {
+        var trigger = unstubbedStream();
+        trigger.stableAfter(Duration.ofSeconds(1));
+        // two attempts that last longer than `stableAfter` but never get to be subscribed
+        stub.on("GET", "/events", request -> {
+            try {
+                Thread.sleep(1200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return Response.json(503, "{\"error\":\"starting\"}");
+        });
+
+        start(trigger);
+        Eventually.await("two failed attempts", WAIT, () -> logs("warn").size() >= 2);
+        events = XoEventsStub.on(stub).heartbeat();
+        assertThat(logs("warn").get(0), containsString("Reconnecting in PT1S"));
+        assertThat(logs("warn").get(1), containsString("Reconnecting in PT2S"));
+
+        var connection = startAndAwaitReady(trigger, 0, 1);
+        connection.drop();
+        Eventually.await("the drop", WAIT, () -> logs("warn").size() >= 3);
+
+        assertThat(logs("warn").get(2), containsString("Reconnecting in PT1S"));
     }
 
     @Test

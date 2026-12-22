@@ -126,7 +126,8 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
         }
     }
 
-    private static URI store(RunContext runContext, List<Map<String, Object>> items) throws IOException {
+    // also used by the tasks that list something else than an XO collection
+    public static URI store(RunContext runContext, List<Map<String, Object>> items) throws IOException {
         var file = runContext.workingDir().createTempFile(".ion").toFile();
         try (var out = Files.newOutputStream(file.toPath())) {
             for (var item : items) {

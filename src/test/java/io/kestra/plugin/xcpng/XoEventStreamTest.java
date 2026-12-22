@@ -242,6 +242,18 @@ class XoEventStreamTest extends AbstractXoStubTest {
     }
 
     @Test
+    void a_501_on_open_is_fatal_and_says_the_endpoint_is_not_implemented() {
+        stub.on("GET", "/events", Response.json(501, "{\"error\":\"not implemented\"}"));
+
+        try (var client = client()) {
+            var e = assertThrows(IllegalStateException.class, () -> open(client, Duration.ofSeconds(30)));
+
+            assertThat(e.getMessage(), containsString("HTTP 501"));
+            assertThat(e.getMessage(), containsString("does not implement this endpoint"));
+        }
+    }
+
+    @Test
     void a_refused_subscription_is_fatal_and_leaves_nothing_open() throws Exception {
         events = XoEventsStub.on(stub).subscribeReplies(Response.json(403, "{\"error\":\"no read access\"}")).heartbeat();
         var failed = new AtomicBoolean();

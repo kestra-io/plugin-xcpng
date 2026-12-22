@@ -1,6 +1,7 @@
 package io.kestra.plugin.xcpng.pool;
 
 import io.kestra.core.models.tasks.common.FetchType;
+import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
 import io.kestra.plugin.xcpng.XoStubServer.Response;
 import org.junit.jupiter.api.Test;
@@ -8,7 +9,9 @@ import org.junit.jupiter.api.Test;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -17,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
@@ -102,6 +106,58 @@ class PoolTasksTest extends AbstractXoStubTest {
 
         assertThat(output.getSize(), is(0));
         assertThat(output.getPatches(), empty());
+    }
+
+    private static final String TWO_PATCHES = "[{\"name\":\"openssl\",\"version\":\"1.1\"},{\"name\":\"openssh\",\"version\":\"7.4p1\"}]";
+
+    @Test
+    void missing_patches_fetch_one_returns_the_first_patch_and_the_full_count() throws Exception {
+        stub.on("GET", "/pools/" + POOL + "/missing_patches", Response.json(200, TWO_PATCHES));
+
+        var output = missingPatches().fetchType(prop(FetchType.FETCH_ONE)).build().run(runContext());
+
+        assertThat(output.getPatch().get("name"), is("openssl"));
+        assertThat(output.getPatches(), nullValue());
+        assertThat(output.getUri(), nullValue());
+        assertThat(output.getSize(), is(2));
+    }
+
+    @Test
+    void missing_patches_fetch_one_of_an_up_to_date_pool_is_empty() throws Exception {
+        stub.on("GET", "/pools/" + POOL + "/missing_patches", Response.json(200, "[]"));
+
+        var output = missingPatches().fetchType(prop(FetchType.FETCH_ONE)).build().run(runContext());
+
+        assertThat(output.getPatch(), nullValue());
+        assertThat(output.getSize(), is(0));
+    }
+
+    @Test
+    void missing_patches_can_be_stored() throws Exception {
+        stub.on("GET", "/pools/" + POOL + "/missing_patches", Response.json(200, TWO_PATCHES));
+        var runContext = runContext();
+
+        var output = missingPatches().fetchType(prop(FetchType.STORE)).build().run(runContext);
+
+        assertThat(output.getPatches(), nullValue());
+        assertThat(output.getSize(), is(2));
+        var stored = new ArrayList<Object>();
+        try (var in = runContext.storage().getFile(output.getUri())) {
+            FileSerde.read(in, patch -> stored.add(((Map<?, ?>) patch).get("name")));
+        }
+        assertThat(stored, contains("openssl", "openssh"));
+    }
+
+    @Test
+    void missing_patches_fetch_type_none_only_counts() throws Exception {
+        stub.on("GET", "/pools/" + POOL + "/missing_patches", Response.json(200, TWO_PATCHES));
+
+        var output = missingPatches().fetchType(prop(FetchType.NONE)).build().run(runContext());
+
+        assertThat(output.getSize(), is(2));
+        assertThat(output.getPatches(), nullValue());
+        assertThat(output.getPatch(), nullValue());
+        assertThat(output.getUri(), nullValue());
     }
 
     @Test

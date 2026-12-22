@@ -216,6 +216,11 @@ final class VmWatch {
         return changes;
     }
 
+    // counts from the last listing of all the VMs, whatever asked for it
+    Duration sinceListed() {
+        return Duration.ofNanos(System.nanoTime() - listedAt);
+    }
+
     private void listed() {
         listedAt = System.nanoTime();
         askedAt.clear();
