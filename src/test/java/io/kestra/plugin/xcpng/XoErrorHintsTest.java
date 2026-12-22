@@ -74,6 +74,17 @@ class XoErrorHintsTest extends AbstractXoStubTest {
     }
 
     @Test
+    void a_redirect_on_a_one_shot_call_points_at_the_url() {
+        stub.on("GET", "/vms", new Response(302, "", Map.of("Location", "https://xo.example.org/rest/v0/vms")));
+
+        var e = assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 302"));
+        assertThat(e.getMessage(), containsString("check the 'url' (scheme and host)"));
+        assertThat(e.getMessage(), containsString("https://xo.example.org/rest/v0/vms"));
+    }
+
+    @Test
     void a_501_says_the_endpoint_is_not_implemented() {
         stub.on("GET", "/vms", Response.json(501, "{\"error\":\"not implemented\"}"));
 

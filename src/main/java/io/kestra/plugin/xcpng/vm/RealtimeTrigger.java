@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
         On start it lists the VMs once as the baseline, and does not fire for them. XO pings every 30 seconds: when nothing at all arrives for `pingTimeout`, \
         or when the connection drops (XO also cuts a client that reads too slowly), the trigger reconnects with a growing delay (1 second, up to 1 minute), subscribes again, \
-        and lists the VMs to report what changed while it was disconnected. A change seen both ways is reported once. \
+        and lists the VMs to report what changed while it was disconnected. A change seen both ways is reported once, and an event that may be older than the listing is checked with XO, so no older state is reported. \
         When `filter` is set, XO cannot apply it to the event stream, so each event that changes a watched field costs one extra request asking XO whether that VM matches.
 
         Stopping or killing the trigger removes the subscription and closes the connection. A refused connection (`401`, `403`, `404`) or a refused subscription fails the trigger with XO's message instead of retrying forever.
@@ -230,7 +230,8 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
             }
         }
 
-        // the stream is already subscribed: what changes from here on is queued, and the diff hides what both saw
+        // the stream is already subscribed: what changes from here on is queued. VmWatch does not trust the events
+        // queued before this listing, which may describe an older state than the one just reported
         private void sync(XoClient client) throws IOException {
             try {
                 if (!watch.hasBaseline()) {
@@ -263,7 +264,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
         private void handle(XoClient client, XoEventStream.Event event) throws IOException {
             try {
                 var data = JacksonMapper.ofJson().readTree(event.data());
-                watch.apply(client, event.name(), data).ifPresent(this::emit);
+                watch.apply(client, event.name(), data, event.receivedAt()).ifPresent(this::emit);
             } catch (JsonProcessingException e) {
                 logger.warn("Ignoring a '{}' event that is not valid JSON: {}", event.name(), e.getOriginalMessage());
             } catch (ApiException e) {

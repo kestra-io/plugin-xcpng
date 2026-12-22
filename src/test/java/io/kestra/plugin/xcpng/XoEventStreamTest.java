@@ -205,6 +205,32 @@ class XoEventStreamTest extends AbstractXoStubTest {
     }
 
     @Test
+    void a_redirect_is_fatal_and_points_at_the_url() {
+        stub.on("GET", "/events", new Response(301, "", Map.of("Location", "https://xo.example.org/rest/v0/events?token=secret")));
+
+        try (var client = client()) {
+            var e = assertThrows(IllegalStateException.class, () -> open(client, Duration.ofSeconds(30)));
+
+            assertThat(e.getMessage(), containsString("HTTP 301"));
+            assertThat(e.getMessage(), containsString("check the 'url' (scheme and host)"));
+            assertThat(e.getMessage(), containsString("https://xo.example.org/rest/v0/events."));
+            assertThat(e.getMessage(), not(containsString("secret")));
+        }
+    }
+
+    @Test
+    void a_200_that_is_not_an_event_stream_is_fatal() {
+        stub.on("GET", "/events", new Response(200, "<html>login</html>", Map.of("Content-Type", "text/html")));
+
+        try (var client = client()) {
+            var e = assertThrows(IllegalStateException.class, () -> open(client, Duration.ofSeconds(30)));
+
+            assertThat(e.getMessage(), containsString("text/html"));
+            assertThat(e.getMessage(), containsString("Check that the 'url'"));
+        }
+    }
+
+    @Test
     void a_server_error_on_open_is_worth_a_retry() {
         stub.on("GET", "/events", Response.json(503, "{\"error\":\"starting\"}"));
 

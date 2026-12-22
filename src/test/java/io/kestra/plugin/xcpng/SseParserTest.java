@@ -3,15 +3,20 @@ package io.kestra.plugin.xcpng;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.Reader;
 import java.io.StringReader;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SseParserTest {
@@ -85,6 +90,56 @@ class SseParserTest {
     @Test
     void an_event_cut_off_by_the_end_of_the_stream_is_not_dispatched() throws IOException {
         assertThat(parse("event: add\ndata: a\n\nevent: update\ndata: half"), contains(event("add", "a")));
+    }
+
+    @Test
+    void a_line_that_never_ends_fails_once_it_passes_the_cap() {
+        var read = new AtomicInteger();
+        var endless = new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) {
+                Arrays.fill(buffer, offset, offset + length, 'x');
+                // gives up far past the cap, so that an unbounded reader fails the test instead of the JVM
+                return read.addAndGet(length) > 4 * SseParser.MAX_LINE_CHARS ? -1 : length;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        var e = assertThrows(IOException.class, () -> SseParser.parse(endless, () -> {
+        }, event -> {
+        }));
+
+        assertThat(e.getMessage(), containsString("A line of the stream is longer"));
+        assertThat(read.get(), lessThan(SseParser.MAX_LINE_CHARS + 16_384));
+    }
+
+    @Test
+    void a_cr_lf_split_across_two_reads_is_one_line_end() throws IOException {
+        var chunks = new ArrayDeque<>(List.of("data: a\r", "\ndata: b\r", "\n\r", "\n"));
+        var split = new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) {
+                var chunk = chunks.poll();
+                if (chunk == null) {
+                    return -1;
+                }
+                chunk.getChars(0, chunk.length(), buffer, offset);
+                return chunk.length();
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        var events = new ArrayList<XoEventStream.Event>();
+
+        SseParser.parse(split, () -> {
+        }, events::add);
+
+        assertThat(events, contains(event("message", "a\nb")));
     }
 
     @Test

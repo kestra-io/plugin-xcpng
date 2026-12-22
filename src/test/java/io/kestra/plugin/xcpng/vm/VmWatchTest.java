@@ -45,7 +45,12 @@ class VmWatchTest extends AbstractXoStubTest {
     }
 
     private static Optional<Change> apply(VmWatch watch, XoClient client, String event, String data) throws Exception {
-        return watch.apply(client, event, JacksonMapper.ofJson().readTree(data));
+        // received well after the last listing
+        return apply(watch, client, event, data, System.nanoTime() + VmWatch.SETTLE.toNanos() * 2);
+    }
+
+    private static Optional<Change> apply(VmWatch watch, XoClient client, String event, String data, long receivedAt) throws Exception {
+        return watch.apply(client, event, JacksonMapper.ofJson().readTree(data), receivedAt);
     }
 
     private static String summary(Optional<Change> change) {
@@ -97,20 +102,63 @@ class VmWatchTest extends AbstractXoStubTest {
     }
 
     @Test
-    void a_partial_update_is_merged_into_the_known_vm_without_asking_xo() throws Exception {
-        vms.set(Response.json(200, "[" + vm("vm-1", "web-01", "Running") + "]"));
+    void a_watched_field_missing_from_an_update_is_gone_as_the_polling_trigger_reports_it() throws Exception {
+        vms.set(Response.json(200, "[{\"id\":\"vm-1\",\"power_state\":\"Running\",\"mainIpAddress\":\"10.0.0.1\"}]"));
+        var watch = watch(RealtimeTrigger.builder().fields(prop(List.of("power_state", "mainIpAddress"))));
+
+        try (var client = client()) {
+            watch.baseline(client);
+            var polledBefore = watch.fetch(client);
+            // XO picks the subscribed fields off the VM: one that became undefined is not in the event
+            var event = "{\"$subscription\":\"VM\",\"id\":\"vm-1\",\"power_state\":\"Running\"}";
+
+            var change = apply(watch, client, "update", event);
+
+            vms.set(Response.json(200, "[{\"id\":\"vm-1\",\"power_state\":\"Running\"}]"));
+            var polled = VmWatch.diff(polledBefore, watch.fetch(client));
+            assertThat(summary(change), is("UPDATE:vm-1"));
+            assertThat(change.orElseThrow().getVm(), is(Map.of("id", "vm-1", "power_state", "Running")));
+            assertThat(List.of(change.orElseThrow()), is(polled));
+        }
+    }
+
+    @Test
+    void an_event_queued_before_a_resync_does_not_report_an_older_state() throws Exception {
+        vms.set(Response.json(200, "[" + vm("vm-1", "web-01", "Halted") + "]"));
         var watch = watch();
 
         try (var client = client()) {
             watch.baseline(client);
+            var queuedAt = System.nanoTime();
+            vms.set(Response.json(200, "[" + vm("vm-1", "web-01", "Running") + "]"));
+            assertThat(watch.resync(client), hasSize(1));
 
-            var change = apply(watch, client, "update", "{\"id\":\"vm-1\",\"power_state\":\"Halted\"}");
-            var unchanged = apply(watch, client, "update", "{\"id\":\"vm-1\",\"name_label\":\"web-01\"}");
+            // queued while the listing was in flight: an intermediate state, then the one the listing saw
+            assertThat(summary(apply(watch, client, "update", vm("vm-1", "web-01", "Paused"), queuedAt)), is("none"));
+            assertThat(summary(apply(watch, client, "update", vm("vm-1", "web-01", "Running"), queuedAt)), is("none"));
+            assertThat(summary(apply(watch, client, "remove", "{\"id\":\"vm-1\"}", queuedAt)), is("none"));
+        }
+    }
+
+    @Test
+    void an_event_received_before_xo_answered_for_its_vm_is_not_trusted_either() throws Exception {
+        vms.set(Response.json(200, "[" + vm("vm-1", "web-01", "Halted") + "]"));
+        var watch = watch();
+
+        try (var client = client()) {
+            watch.baseline(client);
+            var early = System.nanoTime();
+            vms.set(Response.json(200, "[" + vm("vm-1", "web-01", "Running") + "]"));
+            // received well after the baseline, but before XO is asked about this VM
+            Thread.sleep(VmWatch.SETTLE.toMillis() + 100);
+            var queuedAt = System.nanoTime();
+
+            var change = apply(watch, client, "update", vm("vm-1", "web-01", "Paused"), early);
 
             assertThat(summary(change), is("UPDATE:vm-1"));
-            assertThat(unchanged.isPresent(), is(false));
+            assertThat(change.orElseThrow().getVm().get("power_state"), is("Running"));
+            assertThat(summary(apply(watch, client, "update", vm("vm-1", "web-01", "Paused"), queuedAt)), is("none"));
         }
-        assertThat(stub.requests("GET", "/vms"), hasSize(1));
     }
 
     @Test

@@ -18,8 +18,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import tech.vates.xenorchestra.client.ApiException;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +38,9 @@ import java.util.stream.Collectors;
  */
 final class VmWatch {
     static final String DEFAULT_FIELDS = "id,name_label,power_state";
+    // XO writes an event a little after the change it reports, on another connection than the one its REST answers
+    // come back on: an event read this soon after such an answer may still be older than it
+    static final Duration SETTLE = Duration.ofSeconds(1);
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
     };
     private static final ObjectMapper CANONICAL = JacksonMapper.ofJson().copy().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
@@ -47,6 +52,9 @@ final class VmWatch {
     private final Pattern namePattern;
     private final Logger logger;
     private Map<String, Map<String, Object>> known;
+    // when XO last answered for all the VMs, and for single ones since then
+    private long listedAt;
+    private final Map<String, Long> askedAt = new HashMap<>();
 
     private VmWatch(List<String> fields, Set<String> fetched, String filter, String nameRegex, Pattern namePattern, Logger logger) {
         this.fields = fields;
@@ -186,6 +194,7 @@ final class VmWatch {
 
     int baseline(XoClient client) throws ApiException {
         known = new LinkedHashMap<>(fetch(client));
+        listed();
         return known.size();
     }
 
@@ -194,42 +203,46 @@ final class VmWatch {
         var current = fetch(client);
         var changes = diff(known, current);
         known = new LinkedHashMap<>(current);
+        listed();
         return changes;
+    }
+
+    private void listed() {
+        listedAt = System.nanoTime();
+        askedAt.clear();
     }
 
     /**
      * Folds one XO event into the last known VMs. An event that leaves the watched fields unchanged yields nothing, which is
-     * also what hides the replays after a reconnect. XO subscriptions cannot filter, so with a `filter`, or when the event
-     * does not carry what is needed to decide (every watched field of a VM not seen yet, the name for `nameRegex`), XO is
-     * asked for that one VM.
+     * also what hides the replays after a reconnect. An `add` or `update` event carries every subscribed field the VM has
+     * (XO picks them from the VM), so a watched field it lacks no longer exists. XO is asked for the one VM instead of
+     * trusting the event when a `filter` is set, because subscriptions cannot filter, and when the event was received too
+     * close to the last answer of XO to tell that it is not older (queued while a resync listed the VMs).
      */
-    Optional<Change> apply(XoClient client, String eventName, JsonNode data) throws ApiException {
+    Optional<Change> apply(XoClient client, String eventName, JsonNode data, long receivedAt) throws ApiException {
         var id = idOf(data);
         if (id == null) {
             logger.debug("Ignoring a '{}' event without a VM id", eventName);
             return Optional.empty();
         }
-        if ("remove".equals(eventName)) {
+        var maybeOutdated = receivedAt - askedAt.getOrDefault(id, listedAt) < SETTLE.toNanos();
+        if ("remove".equals(eventName) && !maybeOutdated) {
             return removed(id);
         }
 
-        var before = known.get(id);
-        var payload = data.isObject() ? project(JacksonMapper.ofJson().convertValue(data, MAP)) : Map.<String, Object>of();
-        var complete = fetched.stream().allMatch(data::has);
-
         Map<String, Object> next;
-        if (StringUtils.isNotBlank(filter) || (!complete && (before == null || namePattern != null))) {
+        if (maybeOutdated || StringUtils.isNotBlank(filter) || !data.isObject()) {
             next = fetch(client, forVm(id)).get(id);
-        } else if (namePattern != null) {
-            next = matchesName(data.path("name_label").asText(null)) ? payload : null;
+            askedAt.put(id, System.nanoTime());
         } else {
-            next = before == null ? payload : merged(before, payload);
+            var payload = JacksonMapper.ofJson().convertValue(data, MAP);
+            next = matchesName(payload.get("name_label")) ? project(payload) : null;
         }
         if (next == null) {
             return removed(id);
         }
 
-        known.put(id, next);
+        var before = known.put(id, next);
         if (before == null) {
             return Optional.of(new Change(id, EventType.ADD, next));
         }
@@ -245,12 +258,6 @@ final class VmWatch {
     private String forVm(String id) {
         var byId = "id:" + id;
         return StringUtils.isBlank(filter) ? byId : "(" + filter + ") " + byId;
-    }
-
-    private static Map<String, Object> merged(Map<String, Object> before, Map<String, Object> payload) {
-        var merged = new LinkedHashMap<>(before);
-        merged.putAll(payload);
-        return merged;
     }
 
     private static String idOf(JsonNode data) {

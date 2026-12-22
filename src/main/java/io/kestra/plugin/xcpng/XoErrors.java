@@ -64,6 +64,11 @@ public final class XoErrors {
             message.append(": ").append(withXapiHint(singleLine(e.getResponseBody())));
         }
         message.append(". ").append(hint(code));
+        if (code >= 300 && code < 400 && e.getResponseHeaders() != null) {
+            // without the query, which a login redirect may fill with secrets
+            e.getResponseHeaders().firstValue("Location")
+                .ifPresent(location -> message.append(" It redirects to ").append(StringUtils.abbreviate(StringUtils.substringBefore(location, "?"), MAX_DATA)).append('.'));
+        }
         if (filtered && (code == 400 || (code >= 500 && code != 501))) {
             message.append(" The request carried a `filter`: check its syntax (XO live filter: terms separated by a space are ANDed, OR is `|(a b)`, for example `|(name_label:web name_label:db)`).");
         }
@@ -119,6 +124,7 @@ public final class XoErrors {
 
     private static String hint(int code) {
         return switch (code) {
+            case 301, 302, 303, 307, 308 -> "Redirects are not followed: check the 'url' (scheme and host), for example 'https' instead of 'http'.";
             case 401 -> "Check that the token or the username and password are valid and have not been revoked.";
             case 403 -> "The authenticated user lacks the permission for this operation: check its XO ACLs and RBAC privileges, or use an admin token.";
             case 404 -> "The object does not exist, or this XO version does not expose the endpoint: check the id and that your Xen Orchestra is 6.11.0 or later, the minimum supported version.";

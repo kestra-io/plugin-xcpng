@@ -2,6 +2,7 @@ package io.kestra.plugin.xcpng;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.kestra.core.serializers.JacksonMapper;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import tech.vates.xenorchestra.client.ApiClient;
 import tech.vates.xenorchestra.client.ApiException;
@@ -19,6 +20,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -33,11 +35,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>A reader thread only parses lines into a bounded queue, so that XO, which cuts a client that falls behind, never
  * waits on the work done for an event. When the queue is full the event is dropped and the caller is told to resync
  * with an {@link #OVERFLOW} event. Failures that a reconnect can fix are {@link IOException}s: the caller is expected to
- * back off and open a new stream. A failure that would repeat (refused credentials, a missing endpoint, a refused
- * subscription, a TLS error) is an {@link IllegalStateException}.
+ * back off and open a new stream. A failure that would repeat (refused credentials, a missing endpoint, a redirect, an
+ * answer that is not an event stream, a refused subscription, a TLS error) is an {@link IllegalStateException}.
  */
 public final class XoEventStream implements AutoCloseable {
-    public record Event(String name, String data) {
+    /** {@code receivedAt} is the {@link System#nanoTime()} at which the event was read off the stream. */
+    public record Event(String name, String data, long receivedAt) {
+        public Event(String name, String data) {
+            this(name, data, 0);
+        }
     }
 
     /** Not sent by XO: returned by {@link #next} once events were dropped because the consumer was too slow. */
@@ -119,6 +125,13 @@ public final class XoEventStream implements AutoCloseable {
             }
             throw failure("open /events", new ApiException(response.statusCode(), "", response.headers(), errorBody), false);
         }
+        var contentType = response.headers().firstValue("Content-Type").orElse("");
+        if (!contentType.strip().toLowerCase(Locale.ROOT).startsWith("text/event-stream")) {
+            try (var in = response.body()) {
+                throw new IllegalStateException("Xen Orchestra call 'open /events' answered HTTP 200 with '" + StringUtils.defaultIfBlank(contentType, "no Content-Type")
+                    + "' instead of an event stream (text/event-stream). Check that the 'url' (scheme and host) points at Xen Orchestra and not at a proxy or login page.");
+            }
+        }
         return response.body();
     }
 
@@ -190,9 +203,10 @@ public final class XoEventStream implements AutoCloseable {
     }
 
     private void dispatch(Event event) {
+        var stamped = new Event(event.name(), event.data(), System.nanoTime());
         switch (event.name()) {
             case "init", "add", "update", "remove" -> {
-                if (!queue.offer(event)) {
+                if (!queue.offer(stamped)) {
                     overflowed.set(true);
                 }
             }
@@ -283,7 +297,7 @@ public final class XoEventStream implements AutoCloseable {
         return new IOException(translated.getMessage(), e);
     }
 
-    // client errors repeat (401, 403, 404 on an old XO, 400...), except a request timeout and a throttling; so does a TLS failure
+    // redirects (not followed) and client errors repeat (401, 403, 404 on an old XO, 400...), except a request timeout and a throttling; so does a TLS failure
     private static boolean isFatal(ApiException e) {
         var code = e.getCode();
         if (code == 0) {
@@ -294,6 +308,6 @@ public final class XoEventStream implements AutoCloseable {
             }
             return false;
         }
-        return code >= 400 && code < 500 && code != 408 && code != 429;
+        return code >= 300 && code < 500 && code != 408 && code != 429;
     }
 }

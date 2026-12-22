@@ -85,8 +85,13 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         var connection = events.connection(connectionIndex, WAIT);
         Eventually.await("the subscription and the VM listing", WAIT, () -> !stub.requests("POST", "/events/" + connection.id() + "/subscriptions").isEmpty()
             && stub.requests("GET", "/vms").size() >= vmListings);
-        Thread.sleep(100);
+        settle();
         return connection;
+    }
+
+    // past the window in which an event is checked with XO because it may be older than the VM listing
+    private static void settle() throws InterruptedException {
+        Thread.sleep(VmWatch.SETTLE.toMillis() + 100);
     }
 
     private XoEventsStub.Connection ready(RealtimeTrigger trigger) throws Exception {
@@ -202,13 +207,14 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     void a_silent_connection_is_reopened_subscribed_again_and_what_was_missed_is_reported_once() throws Exception {
         vms.set(vmList(vm("vm-1", "web-01", "Running")));
         // no heartbeat: the first connection goes quiet, which is what a proxy cutting the stream looks like
-        var trigger = trigger(false).pingTimeout(prop(Duration.ofSeconds(1))).build();
+        var trigger = trigger(false).pingTimeout(prop(Duration.ofSeconds(3))).build();
         var first = ready(trigger);
         assertThat(first.id(), is("conn-1"));
 
         vms.set(vmList(vm("vm-1", "web-01", "Halted"), vm("vm-2", "web-02", "Running")));
         var second = startAndAwaitReady(trigger, 1, 2);
         awaitResults(2);
+        settle();
         // XO replays what it saw on the new connection: it is no news
         second.send("add", vm("vm-2", "web-02", "Running"));
         second.send("update", vm("vm-1", "web-01", "Halted"));
@@ -235,6 +241,36 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
 
         assertThat(summary(), contains("REMOVE:vm-2"));
         assertThat(stub.requests("POST", "/events/conn-2/subscriptions"), hasSize(1));
+    }
+
+    @Test
+    void events_queued_before_the_resync_listing_never_report_an_older_state() throws Exception {
+        vms.set(vmList(vm("vm-1", "web-01", "Halted")));
+        var trigger = trigger().build();
+        var first = ready(trigger);
+        // XO queues the two changes on the new subscription, then answers the listing with the last state
+        stub.on("GET", "/vms", request -> {
+            if (events.connections().size() > 1) {
+                var second = events.connections().get(1);
+                second.send("update", vm("vm-1", "web-01", "Paused"));
+                second.send("update", vm("vm-1", "web-01", "Running"));
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return vmList(vm("vm-1", "web-01", "Running"));
+        });
+
+        first.drop();
+        events.connection(1, WAIT);
+        awaitResults(1);
+        Thread.sleep(1000);
+
+        assertThat(summary(), contains("UPDATE:vm-1"));
+        assertThat(((Map<?, ?>) variables(results.getFirst()).get("vm")).get("power_state"), is("Running"));
+        assertThat(errors, empty());
     }
 
     @Test
