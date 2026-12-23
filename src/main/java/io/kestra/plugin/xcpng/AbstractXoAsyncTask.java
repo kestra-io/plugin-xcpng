@@ -44,7 +44,7 @@ public abstract class AbstractXoAsyncTask extends AbstractXoTask {
         title = "Maximum wait for the XO task",
         description = """
             How long to wait for the XO task when `waitForCompletion` is `true`. Defaults to 30 minutes (2 hours for `RunBackupJob`, 6 hours for `RollingUpdate`). When it expires the Kestra task fails but the XO task \
-            keeps running: its `taskId` is logged. An XO that is unreachable or answers `502`, `503` or `504` is retried for up to 5 minutes in a row before the task fails. This is separate from the generic task `timeout`, which kills the Kestra task and asks XO to abort the XO task."""
+            keeps running: its `taskId` is logged. While waiting, an XO that is unreachable or answers `502`, `503` or `504` is retried for up to 5 minutes in a row before the task fails, never beyond this timeout (for `RunBackupJob`, also while it looks for and follows the backup). The call that starts the action is not retried. This is separate from the generic task `timeout`, which kills the Kestra task and asks XO to abort the XO task."""
     )
     @PluginProperty(group = "execution")
     private Property<Duration> waitTimeout;

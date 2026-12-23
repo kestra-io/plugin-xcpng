@@ -74,6 +74,10 @@ public final class XoActions {
 
     // raw JSON for the SDK models that cannot hold the payload; without `fields` XO answers with hrefs, so elements may be plain strings
     public static List<Object> getCollection(XoClient client, String path, String fields, String filter, Double limit) throws ApiException {
+        return getCollection(client, path, fields, filter, limit, client.apiClient().getReadTimeout());
+    }
+
+    public static List<Object> getCollection(XoClient client, String path, String fields, String filter, Double limit, Duration timeout) throws ApiException {
         var query = new ArrayList<String>();
         query.add("fields=" + ApiClient.urlEncode(fields));
         if (StringUtils.isNotBlank(filter)) {
@@ -83,12 +87,16 @@ public final class XoActions {
             query.add("limit=" + limit.longValue());
         }
 
-        return getList(client, path + "?" + String.join("&", query));
+        return getList(client, path + "?" + String.join("&", query), timeout);
     }
 
     // a JSON array answered by an endpoint that takes no `fields`, such as a pool's missing patches
     public static List<Object> getList(XoClient client, String pathAndQuery) throws ApiException {
-        var json = parseBody(client, checked(send(client, "GET", pathAndQuery, null)), "a JSON list");
+        return getList(client, pathAndQuery, client.apiClient().getReadTimeout());
+    }
+
+    private static List<Object> getList(XoClient client, String pathAndQuery, Duration timeout) throws ApiException {
+        var json = parseBody(client, checked(send(client, "GET", pathAndQuery, null, timeout)), "a JSON list");
         if (!json.isArray()) {
             throw new IllegalStateException("Unexpected response from Xen Orchestra for " + StringUtils.substringBefore(pathAndQuery, "?") + ": expected a JSON list but got " + json.getNodeType() + ".");
         }

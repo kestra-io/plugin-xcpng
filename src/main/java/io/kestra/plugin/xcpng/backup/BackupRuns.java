@@ -2,9 +2,11 @@ package io.kestra.plugin.xcpng.backup;
 
 import io.kestra.plugin.xcpng.XoActions;
 import io.kestra.plugin.xcpng.XoClient;
+import io.kestra.plugin.xcpng.XoOutage;
 import org.apache.commons.lang3.StringUtils;
 import tech.vates.xenorchestra.client.ApiException;
 
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -21,8 +23,8 @@ final class BackupRuns {
     }
 
     // the server-side filters only narrow and bound the list: the match is checked here too, and an XO that rejects the filter gets a bounded fallback
-    static Optional<String> findTask(XoClient client, String scheduleId, long runStart) throws ApiException {
-        var tasks = SAFE_ID.matcher(scheduleId).matches() ? filteredTasks(client, scheduleId, runStart) : tasks(client, startedSince(runStart));
+    static Optional<String> findTask(XoClient client, String scheduleId, long runStart, Duration timeout) throws ApiException {
+        var tasks = SAFE_ID.matcher(scheduleId).matches() ? filteredTasks(client, scheduleId, runStart, timeout) : tasks(client, startedSince(runStart), timeout);
         return tasks.stream()
             .filter(task -> task.get("properties") instanceof Map<?, ?> properties
                 && scheduleId.equals(properties.get("scheduleId"))
@@ -32,12 +34,13 @@ final class BackupRuns {
             .map(task -> String.valueOf(task.get("id")));
     }
 
-    private static List<Map<?, ?>> filteredTasks(XoClient client, String scheduleId, long runStart) throws ApiException {
+    // a gateway error says nothing about the filter: it is left to the caller to retry
+    private static List<Map<?, ?>> filteredTasks(XoClient client, String scheduleId, long runStart, Duration timeout) throws ApiException {
         try {
-            return tasks(client, "properties:(scheduleId:" + scheduleId + ") " + startedSince(runStart));
+            return tasks(client, "properties:(scheduleId:" + scheduleId + ") " + startedSince(runStart), timeout);
         } catch (ApiException e) {
-            if (e.getCode() == 400 || e.getCode() >= 500) {
-                return tasks(client, startedSince(runStart));
+            if (e.getCode() == 400 || e.getCode() >= 500 && !XoOutage.isOutage(e)) {
+                return tasks(client, startedSince(runStart), timeout);
             }
             throw e;
         }
@@ -48,7 +51,7 @@ final class BackupRuns {
         if (!SAFE_ID.matcher(logId).matches()) {
             return Optional.empty();
         }
-        return tasks(client, "properties:(runJobId:" + logId + ")").stream()
+        return tasks(client, "properties:(runJobId:" + logId + ")", client.apiClient().getReadTimeout()).stream()
             .filter(task -> task.get("properties") instanceof Map<?, ?> properties
                 && logId.equals(String.valueOf(properties.get("runJobId")))
                 && BACKUP_TASK_NAME.equals(properties.get("name")))
@@ -56,8 +59,8 @@ final class BackupRuns {
             .findFirst();
     }
 
-    private static List<Map<?, ?>> tasks(XoClient client, String filter) throws ApiException {
-        return maps(XoActions.getCollection(client, "/tasks", TASK_FIELDS, filter, null));
+    private static List<Map<?, ?>> tasks(XoClient client, String filter, Duration timeout) throws ApiException {
+        return maps(XoActions.getCollection(client, "/tasks", TASK_FIELDS, filter, null, timeout));
     }
 
     private static String startedSince(long runStart) {
@@ -65,10 +68,10 @@ final class BackupRuns {
     }
 
     // no `tasks` field: the nested trees of every run of the schedule would be read each second, the full log is read once it ended
-    static Optional<Map<String, Object>> findLog(XoClient client, String scheduleId, long runStart) throws ApiException {
+    static Optional<Map<String, Object>> findLog(XoClient client, String scheduleId, long runStart, Duration timeout) throws ApiException {
         var bound = startedSince(runStart);
         var filter = SAFE_ID.matcher(scheduleId).matches() ? "scheduleId:" + scheduleId + " " + bound : bound;
-        return maps(XoActions.getCollection(client, "/backup-logs", "id,jobId,scheduleId,status,start,end", filter, null)).stream()
+        return maps(XoActions.getCollection(client, "/backup-logs", "id,jobId,scheduleId,status,start,end", filter, null, timeout)).stream()
             .filter(log -> scheduleId.equals(log.get("scheduleId")))
             .filter(log -> start(log) >= runStart)
             .min(Comparator.comparingDouble(BackupRuns::start))

@@ -37,8 +37,9 @@ public abstract class AbstractXoList extends AbstractXoTask implements RunnableT
     @Schema(
         title = "Fields to return",
         description = """
-            XO fields to return for each object, as a YAML list, for example `[id, name_label, power_state]`. Always set it on large \
-            estates: without `fields` XO only lists resource URIs. Only fields known to the XO SDK model are returned."""
+            XO fields to return for each object, as a YAML list, for example `[id, name_label, power_state]`. Each task has its own default \
+            fields, used when `fields` is not set: on large estates, ask only for what you need. `ListPools`, `ListHosts`, `ListBackupJobs` and `GetBackupLogs` return \
+            the fields as XO sends them. `ListVms`, `ListTemplates`, `ListVmSnapshots` and `ListBackupArchives` only return fields known to the XO SDK model."""
     )
     @PluginProperty(group = "processing")
     private Property<List<String>> fields;

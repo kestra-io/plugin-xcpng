@@ -83,12 +83,14 @@ public final class XoErrors {
         if (message == null) {
             return null;
         }
+        // first: XAPI nests the error of the VM in this one, and `force: true` would then leave the VM on the host
+        if (message.contains("CANNOT_EVACUATE_HOST")) {
+            return message + " (the running VMs cannot be moved off their host, usually because no other host can take them (single-host pool or VMs on local storage), "
+                + "or because the guest tools (PV drivers) of a VM are not running: "
+                + "migrate or stop them, or use `evacuate: false` on DisableHost; RollingUpdate needs VMs that can be evacuated (at least 2 hosts with shared storage, or halted VMs))";
+        }
         if (message.contains("VM_LACKS_FEATURE")) {
             return message + " (the VM guest tools (PV drivers) are not running yet: wait for the guest to finish booting and retry, or set `force: true` where the task supports it)";
-        }
-        if (message.contains("CANNOT_EVACUATE_HOST")) {
-            return message + " (the running VMs cannot be moved off their host, usually because no other host can take them (single-host pool or VMs on local storage): "
-                + "migrate or stop them, or use `evacuate: false` on DisableHost; RollingUpdate needs VMs that can be evacuated (at least 2 hosts with shared storage, or halted VMs))";
         }
         if (message.contains("NO_HOSTS_AVAILABLE")) {
             return message + " (no host can take the VM: check that another enabled host has enough memory and access to its storage. "

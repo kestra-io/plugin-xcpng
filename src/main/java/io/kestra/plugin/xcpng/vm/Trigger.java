@@ -50,6 +50,9 @@ import java.util.Set;
         Once the pool is back, such a VM is reported as `UPDATE` if it changed and `REMOVE` if it is gone. So a pool removed for good from XO never yields `REMOVE` for its VMs. \
         A `REMOVE` can also mean that the VM left `filter` or `nameRegex`: check that the VM is really gone before any destructive action.
 
+        Only VMs already known are protected. A pool that XO has not connected when the baseline is recorded, at the first poll or when it is recorded again (after a change of `filter`, `fields` or `nameRegex`, or an unreadable stored state), is not in it: \
+        when the pool comes back, each of its VMs is reported as `ADD`.
+
         This is a polling trigger: a change that is undone between two polls is not seen. Use `io.kestra.plugin.xcpng.vm.RealtimeTrigger` to react as the changes happen. \
         The state grows with the number of VMs and `fields`, so ask only for what you compare.
 

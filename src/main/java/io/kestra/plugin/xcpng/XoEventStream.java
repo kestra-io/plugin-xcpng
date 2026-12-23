@@ -16,6 +16,7 @@ import java.io.InterruptedIOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -23,7 +24,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -88,9 +92,16 @@ public final class XoEventStream implements AutoCloseable {
     }
 
     static XoEventStream open(XoClient client, String collection, List<String> fields, Duration pingTimeout, Logger logger, int capacity) throws IOException {
-        var stream = new XoEventStream(client, pingTimeout, logger, capacity, connect(client));
+        return open(client, collection, fields, pingTimeout, logger, capacity, HANDSHAKE_TIMEOUT);
+    }
+
+    // only tests shorten the handshake timeout
+    static XoEventStream open(
+        XoClient client, String collection, List<String> fields, Duration pingTimeout, Logger logger, int capacity, Duration handshakeTimeout
+    ) throws IOException {
+        var stream = new XoEventStream(client, pingTimeout, logger, capacity, connect(client, handshakeTimeout));
         try {
-            stream.start();
+            stream.start(handshakeTimeout);
             stream.subscribe(collection, fields);
         } catch (IOException | RuntimeException e) {
             stream.close();
@@ -99,29 +110,36 @@ public final class XoEventStream implements AutoCloseable {
         return stream;
     }
 
-    private static InputStream connect(XoClient client) throws IOException {
+    private static InputStream connect(XoClient client, Duration handshakeTimeout) throws IOException {
         var apiClient = client.apiClient();
         var request = HttpRequest.newBuilder(URI.create(apiClient.getBaseUri() + "/events"))
             .header("Accept", "text/event-stream")
-            .timeout(HANDSHAKE_TIMEOUT)
             .GET();
         apiClient.getRequestInterceptor().accept(request);
 
+        // no request timeout: from Java 26 on it also covers the body (JDK-8208693), which never ends here
+        var pending = apiClient.getHttpClient().sendAsync(request.build(), HttpResponse.BodyHandlers.ofInputStream());
         HttpResponse<InputStream> response;
         try {
-            response = apiClient.getHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+            response = pending.get(handshakeTimeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (InterruptedException e) {
+            abandon(pending);
             Thread.currentThread().interrupt();
             throw new InterruptedIOException("Interrupted while opening the Xen Orchestra event stream");
-        } catch (IOException e) {
-            throw failure("open /events", new ApiException(e), false);
+        } catch (TimeoutException e) {
+            abandon(pending);
+            var timeout = new HttpTimeoutException("no response within " + handshakeTimeout);
+            throw failure("open /events", new ApiException(timeout), false);
+        } catch (ExecutionException e) {
+            switch (e.getCause()) {
+                case RuntimeException cause -> throw cause;
+                case Error cause -> throw cause;
+                case Throwable cause -> throw failure("open /events", new ApiException(cause), false);
+            }
         }
 
         if (response.statusCode() != 200) {
-            String errorBody;
-            try (var in = response.body()) {
-                errorBody = new String(in.readNBytes(MAX_ERROR_BODY), StandardCharsets.UTF_8);
-            }
+            var errorBody = errorBody(response.body(), handshakeTimeout);
             throw failure("open /events", new ApiException(response.statusCode(), "", response.headers(), errorBody), false);
         }
         var contentType = response.headers().firstValue("Content-Type").orElse("");
@@ -134,14 +152,48 @@ public final class XoEventStream implements AutoCloseable {
         return response.body();
     }
 
-    private void start() throws IOException {
+    // a response that came in spite of the cancel would keep its connection open
+    private static void abandon(CompletableFuture<HttpResponse<InputStream>> pending) {
+        if (!pending.cancel(true)) {
+            pending.thenAccept(response -> close(response.body()));
+        }
+    }
+
+    // nothing else bounds this read: closing the body ends it when XO does not finish its error
+    private static String errorBody(InputStream body, Duration timeout) {
+        var watchdog = Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(timeout);
+                close(body);
+            } catch (InterruptedException ignored) {
+                // the body was read in time
+            }
+        });
+        try (body) {
+            return new String(body.readNBytes(MAX_ERROR_BODY), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
+        } finally {
+            watchdog.interrupt();
+        }
+    }
+
+    private static void close(InputStream body) {
+        try {
+            body.close();
+        } catch (IOException ignored) {
+            // nothing left to release
+        }
+    }
+
+    private void start(Duration handshakeTimeout) throws IOException {
         reader = Thread.ofPlatform().daemon().name(READER_THREAD).start(this::read);
 
-        var deadline = System.nanoTime() + HANDSHAKE_TIMEOUT.toNanos();
+        var deadline = System.nanoTime() + handshakeTimeout.toNanos();
         while (connectionId == null) {
             var left = deadline - System.nanoTime();
             if (left <= 0) {
-                throw new IOException("Xen Orchestra did not send its 'init' event within " + HANDSHAKE_TIMEOUT.toSeconds() + " s: check that the 'url' points at Xen Orchestra and that no proxy buffers the stream");
+                throw new IOException("Xen Orchestra did not send its 'init' event within " + handshakeTimeout.toSeconds() + " s: check that the 'url' points at Xen Orchestra and that no proxy buffers the stream");
             }
             var ended = this.ended;
             try {

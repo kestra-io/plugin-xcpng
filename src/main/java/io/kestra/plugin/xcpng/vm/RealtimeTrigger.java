@@ -76,6 +76,9 @@ import java.util.concurrent.atomic.AtomicReference;
         So a pool removed for good from XO never yields `REMOVE` for its VMs. A `REMOVE` can also mean that the VM left `filter` or `nameRegex`: \
         check that the VM is really gone before any destructive action.
 
+        Only VMs already known are protected. A pool that XO has not connected when the trigger takes its baseline, at each start or restart (not on a reconnect of the event stream), for example when Kestra and XO restart together, is not in it: \
+        when the pool comes back, each of its VMs is reported as `ADD`.
+
         On Kestra 2.0.16 and 2.1.1 (where this was observed), saving a flow whose realtime trigger did not change starts a second listener without stopping the first, so each event runs the flow twice until the worker restarts. \
         This is Kestra core behaviour, also seen with the Redis realtime trigger.
 

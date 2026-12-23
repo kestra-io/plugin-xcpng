@@ -194,6 +194,26 @@ class XoErrorHintsTest extends AbstractXoStubTest {
     }
 
     @Test
+    void an_evacuation_error_that_nests_a_vm_error_keeps_the_evacuation_hint() {
+        var message = "CANNOT_EVACUATE_HOST(VM_LACKS_FEATURE,OpaqueRef:1)";
+
+        var hinted = XoErrors.withXapiHint(message);
+
+        assertThat(hinted, startsWith(message));
+        assertThat(hinted, containsString("cannot be moved off their host"));
+        assertThat(hinted, containsString("guest tools (PV drivers)"));
+        assertThat(hinted, not(containsString("`force: true`")));
+    }
+
+    @Test
+    void a_plain_vm_lacks_feature_keeps_the_guest_tools_hint() {
+        var hinted = XoErrors.withXapiHint("VM_LACKS_FEATURE(OpaqueRef:1)");
+
+        assertThat(hinted, containsString("wait for the guest to finish booting"));
+        assertThat(hinted, containsString("`force: true`"));
+    }
+
+    @Test
     void no_hosts_available_says_what_to_do_in_an_xo_answer() {
         stub.on("GET", "/vms", Response.json(500, "{\"message\":\"NO_HOSTS_AVAILABLE(OpaqueRef:1)\"}"));
 

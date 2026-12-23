@@ -23,9 +23,6 @@ public final class XoTaskWaiter {
     static final Duration DEFAULT_PAUSE = Duration.ofSeconds(1);
     static final Duration OUTAGE_TOLERANCE = Duration.ofMinutes(5);
     public static final Duration FIRST_ANSWER_TOLERANCE = Duration.ofSeconds(30);
-    static final Duration MAX_OUTAGE_PAUSE = Duration.ofSeconds(30);
-    // how often a pause between two retries looks for a kill
-    private static final Duration KILL_CHECK = Duration.ofMillis(250);
 
     private final XoClient client;
     private final Logger logger;
@@ -113,8 +110,7 @@ public final class XoTaskWaiter {
         var deadline = System.nanoTime() + timeout.toNanos();
         // the current outage: null when the last poll got through
         String failure = null;
-        var outageStart = 0L;
-        var outagePause = pause;
+        var outage = new XoOutage(pause);
         var answered = false;
         // the tolerance named by the last warning
         Duration announced = null;
@@ -156,7 +152,7 @@ public final class XoTaskWaiter {
                     continue;
                 }
                 var translated = XoErrors.translate("get task " + taskId, e);
-                if (!isOutage(e)) {
+                if (!XoOutage.isOutage(e)) {
                     throw translated;
                 }
                 // something answers at that address
@@ -165,26 +161,24 @@ public final class XoTaskWaiter {
                 var now = System.nanoTime();
                 var left = Duration.ofNanos(deadline - now);
                 if (failure == null) {
-                    outageStart = now;
-                    outagePause = pause;
+                    outage.start(now);
                 }
                 if (failure == null || !tolerance.equals(announced)) {
                     announced = tolerance;
-                    logger.warn("Cannot poll task {}, retrying for up to {}: {}", taskId, shortest(tolerance, left), translated.getMessage());
+                    logger.warn("Cannot poll task {}, retrying for up to {}: {}", taskId, XoOutage.shortest(tolerance, left), translated.getMessage());
                 } else {
                     logger.debug("Still cannot poll task {}: {}", taskId, translated.getMessage());
                 }
                 failure = translated.getMessage();
-                var tolerated = tolerance.minusNanos(now - outageStart);
+                var tolerated = outage.tolerated(tolerance, now);
                 if (!tolerated.isPositive()) {
                     throw new IllegalStateException(
                         failure + " Gave up after " + tolerance + " without an answer for task '" + taskId
                             + "', which may still be running on XO: check it before starting the action again."
                     );
                 }
-                pauseBeforeRetry(shortest(outagePause, shortest(tolerated, left)));
+                outage.pause(XoOutage.shortest(tolerated, left), cancelled);
                 failIfCancelled(taskId);
-                outagePause = shortest(outagePause.multipliedBy(2), MAX_OUTAGE_PAUSE);
                 continue;
             }
 
@@ -207,18 +201,6 @@ public final class XoTaskWaiter {
         }
     }
 
-    // in slices, so that a long pause does not hold back a kill; an interruption ends it at once
-    private void pauseBeforeRetry(Duration duration) throws InterruptedException {
-        var end = System.nanoTime() + duration.toNanos();
-        for (var left = duration; left.isPositive() && !cancelled.getAsBoolean(); left = Duration.ofNanos(end - System.nanoTime())) {
-            Thread.sleep(shortest(left, KILL_CHECK));
-        }
-    }
-
-    private static Duration shortest(Duration first, Duration second) {
-        return first.compareTo(second) <= 0 ? first : second;
-    }
-
     private static boolean isConnectTimeout(ApiException e) {
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof HttpConnectTimeoutException) {
@@ -226,12 +208,6 @@ public final class XoTaskWaiter {
             }
         }
         return false;
-    }
-
-    // what a retry can fix: a gateway error or no connection at all, but not a certificate failure
-    private static boolean isOutage(ApiException e) {
-        var code = e.getCode();
-        return code == 0 ? !XoErrors.isCertificateFailure(e) : code >= 502 && code <= 504;
     }
 
     // checked after the poll so that a task ended by a successful abort is reported with its own status
