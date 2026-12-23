@@ -108,14 +108,14 @@ class VmWatchTest extends AbstractXoStubTest {
 
         try (var client = client()) {
             watch.baseline(client);
-            var polledBefore = watch.fetch(client);
+            var polledBefore = watch.fetch(client).vms();
             // XO picks the subscribed fields off the VM: one that became undefined is not in the event
             var event = "{\"$subscription\":\"VM\",\"id\":\"vm-1\",\"power_state\":\"Running\"}";
 
             var change = apply(watch, client, "update", event);
 
             vms.set(Response.json(200, "[{\"id\":\"vm-1\",\"power_state\":\"Running\"}]"));
-            var polled = VmWatch.diff(polledBefore, watch.fetch(client));
+            var polled = VmWatch.diff(polledBefore, watch.fetch(client).vms());
             assertThat(summary(change), is("UPDATE:vm-1"));
             assertThat(change.orElseThrow().getVm(), is(Map.of("id", "vm-1", "power_state", "Running")));
             assertThat(List.of(change.orElseThrow()), is(polled));
@@ -227,7 +227,7 @@ class VmWatchTest extends AbstractXoStubTest {
         try (var client = client()) {
             watch.baseline(client);
 
-            assertThat(watch.fetchedFields(), is(List.of("power_state", "id", "name_label")));
+            assertThat(watch.fetchedFields(), is(List.of("power_state", "id", "name_label", "$pool")));
             var change = apply(watch, client, "update", "{\"id\":\"vm-1\",\"name_label\":\"web-01\",\"power_state\":\"Halted\"}");
 
             assertThat(summary(change), is("UPDATE:vm-1"));

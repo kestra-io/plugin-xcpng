@@ -85,6 +85,15 @@ public abstract class AbstractHostAction extends AbstractXoAsyncTask implements 
                 }
             } catch (ApiException e) {
                 error = XoErrors.translate("read host " + hostId, e).getMessage();
+                var code = e.getCode();
+                // the same request would be refused again
+                if (code >= 400 && code < 500 && code != 408 && code != 429) {
+                    runContext.logger().warn(
+                        "The XO task succeeded but host {} cannot be read to check that it shows enabled={}, so `enabled` is left empty: {}",
+                        hostId, enabledAfter(), error
+                    );
+                    return null;
+                }
             } catch (IllegalStateException e) {
                 error = e.getMessage();
             }

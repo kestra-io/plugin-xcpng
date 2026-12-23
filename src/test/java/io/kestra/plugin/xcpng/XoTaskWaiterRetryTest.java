@@ -241,4 +241,43 @@ class XoTaskWaiterRetryTest extends AbstractXoStubTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start).toMillis(), lessThan(4000L));
         assertThat(client.apiClient().getReadTimeout(), is(Duration.ofSeconds(5)));
     }
+
+    @Test
+    void until_xo_first_answers_a_connection_failure_is_only_tolerated_for_the_first_answer_tolerance() {
+        var logs = new CopyOnWriteArrayList<String>();
+        var waiter = shortOutageWaiter("http://127.0.0.1:1", logs, Duration.ofMinutes(5)).untilFirstAnswer(Duration.ofMillis(500));
+
+        var e = assertThrows(IllegalStateException.class, () -> waiter.await("t1", Duration.ofMinutes(5)));
+
+        assertThat(e.getMessage(), containsString("Gave up after PT0.5S"));
+        assertThat(logs.stream().filter(line -> line.startsWith("warn: ")).toList(), hasSize(1));
+        assertThat(logs.getFirst(), containsString("retrying for up to PT0.5S"));
+    }
+
+    @Test
+    void a_gateway_error_counts_as_an_answer_of_xo() throws Exception {
+        var calls = new AtomicInteger();
+        var logs = new CopyOnWriteArrayList<String>();
+        stub.on("GET", "/tasks/t1", request -> calls.incrementAndGet() <= 8 ? Response.json(503, "{}") : Response.json(200, taskJson("t1", "success", "{}")));
+        // the pauses, from 10 ms and doubling, add up to far more than the first answer tolerance
+        var waiter = shortOutageWaiter(stub.url(), logs, Duration.ofSeconds(30)).untilFirstAnswer(Duration.ofMillis(100));
+
+        assertThat(waiter.await("t1", Duration.ofMinutes(1)).status(), is("success"));
+        assertThat(logs.getFirst(), containsString("retrying for up to PT30S"));
+    }
+
+    @Test
+    void after_a_first_answer_the_usual_tolerance_applies() throws Exception {
+        var calls = new AtomicInteger();
+        stub.on("GET", "/tasks/t1", request -> {
+            var call = calls.incrementAndGet();
+            if (call > 1 && call <= 8) {
+                throw new IllegalStateException("simulated connection drop");
+            }
+            return Response.json(200, taskJson("t1", call == 1 ? "pending" : "success", "{}"));
+        });
+        var waiter = shortOutageWaiter(stub.url(), new CopyOnWriteArrayList<>(), Duration.ofSeconds(30)).untilFirstAnswer(Duration.ofMillis(100));
+
+        assertThat(waiter.await("t1", Duration.ofMinutes(1)).status(), is("success"));
+    }
 }

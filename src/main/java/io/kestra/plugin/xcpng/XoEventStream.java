@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * waits on the work done for an event. When the queue is full the event is dropped and the caller is told to resync
  * with an {@link #OVERFLOW} event. Failures that a reconnect can fix are {@link IOException}s: the caller is expected to
  * back off and open a new stream. A failure that would repeat (refused credentials, a missing endpoint, a redirect, an
- * answer that is not an event stream, a refused subscription, a TLS error) is an {@link IllegalStateException}.
+ * answer that is not an event stream, a refused subscription, a certificate error) is an {@link IllegalStateException}.
  */
 public final class XoEventStream implements AutoCloseable {
     /** {@code receivedAt} is the {@link System#nanoTime()} at which the event was read off the stream. */
@@ -297,11 +297,11 @@ public final class XoEventStream implements AutoCloseable {
     }
 
     // redirects (not followed) and client errors repeat (401, 403, 404 on an old XO, 400...), except a request timeout and a throttling; so do a
-    // 501 (the endpoint is not implemented) and a TLS failure
+    // 501 (the endpoint is not implemented) and a certificate failure
     private static boolean isFatal(ApiException e) {
         var code = e.getCode();
         if (code == 0) {
-            return XoErrors.isTlsFailure(e);
+            return XoErrors.isCertificateFailure(e);
         }
         return code == 501 || code >= 300 && code < 500 && code != 408 && code != 429;
     }

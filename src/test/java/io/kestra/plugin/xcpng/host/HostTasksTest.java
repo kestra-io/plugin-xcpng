@@ -11,6 +11,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
@@ -208,6 +210,22 @@ class HostTasksTest extends AbstractXoStubTest {
         assertThat(output.getStatus(), is("success"));
         assertThat(output.getEnabled(), is(true));
         assertThat(logs, hasItem(containsString("still does not show host " + HOST + " with enabled=false")));
+    }
+
+    @Test
+    void enable_stops_reading_a_host_it_may_not_read() throws Exception {
+        stub.on("POST", "/hosts/" + HOST + "/actions/enable", Response.accepted("t-enable"))
+            .on("GET", "/tasks/t-enable", Response.json(200, taskJson("t-enable", "success", "null")))
+            .on("GET", "/hosts/" + HOST, Response.json(403, "{\"error\":\"forbidden\"}"));
+        var logs = new CopyOnWriteArrayList<String>();
+
+        var output = enable().build().run(runContext(logs));
+
+        assertThat(output.getStatus(), is("success"));
+        assertThat(output.getEnabled(), is(nullValue()));
+        assertThat(stub.requests("GET", "/hosts/" + HOST), hasSize(1));
+        assertThat(logs.stream().filter(line -> line.startsWith("warn:")).toList(), contains(containsString("HTTP 403")));
+        assertThat(logs, not(hasItem(containsString("after PT10S"))));
     }
 
     private static Response hostEnabled(boolean enabled) {

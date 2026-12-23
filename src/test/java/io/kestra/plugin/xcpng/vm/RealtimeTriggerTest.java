@@ -152,7 +152,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
 
         var body = JacksonMapper.toMap(stub.requests("POST", "/events/" + connection.id() + "/subscriptions").getFirst().body());
 
-        assertThat(body, is(Map.of("collection", "VM", "fields", List.of("power_state", "tags", "id", "name_label", "type"))));
+        assertThat(body, is(Map.of("collection", "VM", "fields", List.of("power_state", "tags", "id", "name_label", "$pool", "type"))));
     }
 
     // what XO 6.11 sends for `create_vm`: nothing but an `add` and a `remove` on VM-template, then an `update` on VM
@@ -571,7 +571,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
 
         assertThat(summary(), contains("REMOVE:vm-1"));
         assertThat(events.connections(), hasSize(1));
-        assertThat(logs("debug"), hasItem("debug: Periodic listing of the filtered VMs: no change"));
+        assertThat(logs("debug"), hasItem("debug: Periodic listing of the VMs: no change"));
     }
 
     @Test
@@ -638,5 +638,133 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         assertStillRunning();
         assertThat(logs("error").getFirst(), containsString("Invalid 'nameRegex'"));
         assertThat(stub.requests(), empty());
+    }
+
+    private static String pooled(String id, String power) {
+        return "{\"id\":\"" + id + "\",\"name_label\":\"" + id + "\",\"power_state\":\"" + power + "\",\"$pool\":\"pool-1\"}";
+    }
+
+    private void poolAnswers(int status) {
+        stub.on("GET", "/pools/pool-1", Response.json(status, status == 200 ? "{\"id\":\"pool-1\"}" : "{\"error\":\"no\"}"));
+    }
+
+    private List<String> poolWarnings() {
+        return logs("warn").stream().filter(line -> line.contains("no longer has pool pool-1")).toList();
+    }
+
+    private void loseThePool(XoEventsStub.Connection connection, String... ids) {
+        vms.set(vmList());
+        for (var id : ids) {
+            connection.send("remove", pooled(id, "Running"));
+        }
+    }
+
+    @Test
+    void the_remove_events_of_a_lost_pool_report_nothing_and_cost_one_pool_check() throws Exception {
+        vms.set(vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running"), pooled("vm-3", "Running")));
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+
+        // nothing is stubbed for the pool: 404
+        loseThePool(connection, "vm-1", "vm-2", "vm-3");
+        Eventually.await("the pool to be reported lost", WAIT, () -> !poolWarnings().isEmpty());
+        Thread.sleep(500);
+        // XO reconnects: it announces the VMs again
+        poolAnswers(200);
+        connection.send("add", pooled("vm-1", "Running"));
+        connection.send("add", pooled("vm-2", "Running"));
+        connection.send("add", pooled("vm-3", "Halted"));
+        awaitResults(1);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("UPDATE:vm-3"));
+        assertThat(variables(results.getFirst()).get("vm"), is(Map.of("id", "vm-3", "name_label", "vm-3", "power_state", "Halted")));
+        assertThat(poolWarnings(), contains(containsString("3 VM(s)")));
+        assertThat(stub.requests("GET", "/pools/pool-1"), hasSize(1));
+        assertThat(stub.requests("GET", "/vms"), hasSize(1));
+    }
+
+    @Test
+    void a_vm_deleted_while_its_pool_was_lost_is_removed_by_a_listing_once_the_pool_is_back() throws Exception {
+        vms.set(vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
+        var trigger = trigger().build();
+        trigger.resyncInterval(Duration.ofMillis(300));
+        var connection = ready(trigger);
+
+        loseThePool(connection, "vm-1", "vm-2");
+        Eventually.await("the pool to be reported lost", WAIT, () -> !poolWarnings().isEmpty());
+        Thread.sleep(800);
+        assertThat(results, empty());
+        // vm-2 was deleted while the pool was away, and XO sends no event for it
+        vms.set(vmList(pooled("vm-1", "Running")));
+        poolAnswers(200);
+        awaitResults(1);
+        Thread.sleep(300);
+        var listings = stub.requests("GET", "/vms").size();
+        Thread.sleep(800);
+
+        assertThat(summary(), contains("REMOVE:vm-2"));
+        assertThat(poolWarnings(), hasSize(1));
+        // nothing is held anymore: no more periodic listing
+        assertThat(stub.requests("GET", "/vms"), hasSize(listings));
+    }
+
+    @Test
+    void a_remove_event_of_a_connected_pool_is_a_removal() throws Exception {
+        vms.set(vmList(pooled("vm-1", "Running")));
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+        poolAnswers(200);
+
+        loseThePool(connection, "vm-1");
+        awaitResults(1);
+
+        assertThat(summary(), contains("REMOVE:vm-1"));
+        assertThat(variables(results.getFirst()).get("vm"), is(Map.of("id", "vm-1", "name_label", "vm-1", "power_state", "Running")));
+    }
+
+    @Test
+    void a_remove_event_with_a_pool_that_cannot_be_read_is_a_removal() throws Exception {
+        vms.set(vmList(pooled("vm-1", "Running")));
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+        poolAnswers(403);
+
+        loseThePool(connection, "vm-1");
+        awaitResults(1);
+
+        assertThat(summary(), contains("REMOVE:vm-1"));
+    }
+
+    @Test
+    void a_failing_pool_check_reconnects_and_loses_nothing() throws Exception {
+        vms.set(vmList(pooled("vm-1", "Running")));
+        var trigger = trigger().build();
+        var connection = ready(trigger);
+        poolAnswers(500);
+
+        loseThePool(connection, "vm-1");
+        Eventually.await("the failed check", WAIT, () -> logs("warn").stream().anyMatch(line -> line.contains("Cannot check whether")));
+        assertThat(results, empty());
+        poolAnswers(200);
+        awaitResults(1);
+        Thread.sleep(300);
+
+        assertThat(summary(), contains("REMOVE:vm-1"));
+        assertStillRunning();
+    }
+
+    @Test
+    void with_a_filter_a_lookup_that_finds_nothing_holds_the_vm_of_a_lost_pool() throws Exception {
+        vms.set(vmList(pooled("vm-1", "Running")));
+        var trigger = trigger().filter(prop("tags:prod")).build();
+        var connection = ready(trigger);
+        vms.set(vmList());
+
+        connection.send("update", pooled("vm-1", "Halted"));
+        Eventually.await("the pool to be reported lost", WAIT, () -> !poolWarnings().isEmpty());
+        Thread.sleep(300);
+
+        assertThat(results, empty());
     }
 }

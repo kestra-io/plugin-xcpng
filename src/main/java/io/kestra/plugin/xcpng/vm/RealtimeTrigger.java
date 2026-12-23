@@ -70,16 +70,23 @@ import java.util.concurrent.atomic.AtomicReference;
         a change of a filter field that is not in `fields` is only seen at the next listing, up to a minute later, and a VM that starts matching and then changes before that listing is reported as `ADD`, not `UPDATE`. \
         Put the filter's fields in `fields` to avoid this delay.
 
+        **A lost pool is not a deletion.** When XO loses its connection to a pool, it drops all the objects of that pool until it is back. Before reporting a `REMOVE`, \
+        the trigger checks that XO still has the last known pool of the VM. If it does not, the VM is kept as known, nothing is reported and a `WARN` names the pool; \
+        while VMs are held this way, the VMs are listed again every minute. Once the pool is back, such a VM is reported as `UPDATE` if it changed and `REMOVE` if it is gone. \
+        So a pool removed for good from XO never yields `REMOVE` for its VMs. A `REMOVE` can also mean that the VM left `filter` or `nameRegex`: \
+        check that the VM is really gone before any destructive action.
+
         On Kestra 2.0.16 and 2.1.1 (where this was observed), saving a flow whose realtime trigger did not change starts a second listener without stopping the first, so each event runs the flow twice until the worker restarts. \
         This is Kestra core behaviour, also seen with the Redis realtime trigger.
 
-        A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` or `501` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a TLS error, or an invalid property) \
+        A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` or `501` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a refused certificate, or an invalid property) \
         does not fail the trigger, because Kestra restarts a failed realtime trigger at once. It is logged once at `ERROR` with what to fix (again only when the message changes), and the trigger tries again every minute, so it recovers by itself once the cause is fixed. \
         No execution is created for such a failure: check the trigger logs.
 
         Stopping or killing the trigger removes the subscription and closes the connection.
 
-        Required XO permission: read access to the VMs, as for the polling `Trigger`."""
+        Required XO permission: read access to the VMs and to their pools, as for the polling `Trigger`. When reading a pool answers `403`, \
+        a lost pool cannot be told from a deletion and its VMs are reported as `REMOVE`."""
 )
 @Plugin(
     examples = {
@@ -185,7 +192,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
         retryDelay.set(delay);
     }
 
-    // how often the VMs are listed again when a `filter` is set: only tests shorten it
+    // how often the VMs are listed again when a `filter` is set or VMs of a lost pool are held: only tests shorten it
     @JsonIgnore
     @Getter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
@@ -338,9 +345,9 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     case AFTER_OVERFLOW -> logger.info("Caught up after the dropped events, {} VM change(s) found", changes.size());
                     case PERIODIC -> {
                         if (changes.isEmpty()) {
-                            logger.debug("Periodic listing of the filtered VMs: no change");
+                            logger.debug("Periodic listing of the VMs: no change");
                         } else {
-                            logger.info("Periodic listing of the filtered VMs found {} change(s)", changes.size());
+                            logger.info("Periodic listing of the VMs found {} change(s)", changes.size());
                         }
                     }
                 }
@@ -360,7 +367,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     handle(client, event);
                 }
                 // checked after every event too, so that a busy stream does not hold the listing back
-                if (StringUtils.isNotBlank(watch.filter()) && watch.sinceListed().compareTo(resyncInterval.get()) >= 0) {
+                if ((StringUtils.isNotBlank(watch.filter()) || watch.holding()) && watch.sinceListed().compareTo(resyncInterval.get()) >= 0) {
                     sync(client, Listing.PERIODIC);
                 }
             }

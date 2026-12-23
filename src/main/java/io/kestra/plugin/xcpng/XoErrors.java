@@ -6,6 +6,10 @@ import org.apache.commons.lang3.StringUtils;
 import tech.vates.xenorchestra.client.ApiException;
 
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateException;
 import java.util.regex.Pattern;
 
 public final class XoErrors {
@@ -142,10 +146,11 @@ public final class XoErrors {
         };
     }
 
-    // a TLS failure has no HTTP status, like a lost connection, but a retry cannot fix it
-    static boolean isTlsFailure(ApiException e) {
+    // a refused certificate has no HTTP status, like a lost connection, but a retry cannot fix it. Any other TLS failure can be
+    // a proxy or an XO that closes the connection while it restarts
+    static boolean isCertificateFailure(ApiException e) {
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-            if (cause instanceof SSLException) {
+            if (cause instanceof CertificateException || cause instanceof CertPathValidatorException || cause instanceof CertPathBuilderException || cause instanceof SSLPeerUnverifiedException) {
                 return true;
             }
         }
@@ -163,8 +168,10 @@ public final class XoErrors {
     private static String connectionMessage(String action, ApiException e) {
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof SSLException) {
-                return "Xen Orchestra call '" + action + "' failed on the TLS handshake (" + cause.getMessage()
-                    + "). For a self-signed or privately signed certificate, set 'insecure: true' (unsafe) or add the CA to the worker's trust store.";
+                return "Xen Orchestra call '" + action + "' failed on the TLS handshake (" + cause.getMessage() + "). "
+                    + (isCertificateFailure(e)
+                        ? "For a self-signed or privately signed certificate, set 'insecure: true' (unsafe) or add the CA to the worker's trust store."
+                        : "The TLS connection failed or was closed: check that the server or proxy is up and speaks TLS on this port.");
             }
         }
         return "Xen Orchestra call '" + action + "' failed: cannot reach the server (" + rootCause(e)

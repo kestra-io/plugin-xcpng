@@ -67,6 +67,17 @@ class TaskTasksTest extends AbstractXoStubTest {
         assertThat(e.getMessage(), containsString("Timed out"));
     }
 
+    @Test
+    void wait_for_task_gives_up_early_on_an_xo_that_never_answered() {
+        var task = WaitForTask.builder().id(id()).type(WaitForTask.class.getName())
+            .url(prop("http://127.0.0.1:1")).token(prop(TOKEN)).taskId(prop("t1")).build();
+        task.firstAnswerTolerance(Duration.ofMillis(200));
+
+        var e = assertThrows(IllegalStateException.class, () -> task.run(runContext()));
+
+        assertThat(e.getMessage(), containsString("Gave up after PT0.2S"));
+    }
+
     private AbortTask.AbortTaskBuilder<?, ?> abort() {
         return AbortTask.builder().id(id()).type(AbortTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1"));
     }

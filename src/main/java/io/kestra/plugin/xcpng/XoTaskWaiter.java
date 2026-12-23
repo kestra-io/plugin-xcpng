@@ -13,7 +13,8 @@ import java.util.function.BooleanSupplier;
 /**
  * Long-polls {@code GET /tasks/{id}?wait=true} until the task is terminal or the overall timeout
  * expires. An XO that is unreachable, or answers 502, 503 or 504, is retried with a growing pause for up to
- * {@link #OUTAGE_TOLERANCE} without a break. {@code sync=true} is deliberately not used: it would leave no task id to abort on kill.
+ * {@link #OUTAGE_TOLERANCE} without a break ({@link #untilFirstAnswer} shortens it while XO has never answered).
+ * {@code sync=true} is deliberately not used: it would leave no task id to abort on kill.
  * The task is read as raw JSON because XO's {@code result} is not always an object.
  */
 public final class XoTaskWaiter {
@@ -21,6 +22,7 @@ public final class XoTaskWaiter {
     static final Duration MAX_POLL = Duration.ofSeconds(10);
     static final Duration DEFAULT_PAUSE = Duration.ofSeconds(1);
     static final Duration OUTAGE_TOLERANCE = Duration.ofMinutes(5);
+    public static final Duration FIRST_ANSWER_TOLERANCE = Duration.ofSeconds(30);
     static final Duration MAX_OUTAGE_PAUSE = Duration.ofSeconds(30);
     // how often a pause between two retries looks for a kill
     private static final Duration KILL_CHECK = Duration.ofMillis(250);
@@ -30,6 +32,7 @@ public final class XoTaskWaiter {
     private final Duration pause;
     private final BooleanSupplier cancelled;
     private final Duration outageTolerance;
+    private final Duration firstAnswerTolerance;
 
     public XoTaskWaiter(XoClient client, Logger logger) {
         this(client, logger, DEFAULT_PAUSE, () -> false);
@@ -53,11 +56,24 @@ public final class XoTaskWaiter {
     }
 
     private XoTaskWaiter(XoClient client, Logger logger, Duration pause, BooleanSupplier cancelled, Duration outageTolerance) {
+        this(client, logger, pause, cancelled, outageTolerance, outageTolerance);
+    }
+
+    private XoTaskWaiter(XoClient client, Logger logger, Duration pause, BooleanSupplier cancelled, Duration outageTolerance, Duration firstAnswerTolerance) {
         this.client = client;
         this.logger = logger;
         this.pause = pause;
         this.cancelled = cancelled;
         this.outageTolerance = outageTolerance;
+        this.firstAnswerTolerance = firstAnswerTolerance;
+    }
+
+    /**
+     * For a wait whose polls are the first calls to XO: until XO answers once, connection failures are only tolerated for
+     * {@code tolerance}, so that a wrong {@code url} is reported early. A gateway error counts as an answer.
+     */
+    public XoTaskWaiter untilFirstAnswer(Duration tolerance) {
+        return new XoTaskWaiter(client, logger, pause, cancelled, outageTolerance, tolerance);
     }
 
     public static final class TimeoutException extends IllegalStateException {
@@ -100,6 +116,8 @@ public final class XoTaskWaiter {
         var outageStart = 0L;
         var outagePause = pause;
         var answered = false;
+        // the tolerance named by the last warning
+        Duration announced = null;
 
         while (true) {
             var remaining = Duration.ofNanos(deadline - System.nanoTime());
@@ -141,20 +159,26 @@ public final class XoTaskWaiter {
                 if (!isOutage(e)) {
                     throw translated;
                 }
+                // something answers at that address
+                answered |= e.getCode() != 0;
+                var tolerance = answered ? outageTolerance : firstAnswerTolerance;
                 var now = System.nanoTime();
                 var left = Duration.ofNanos(deadline - now);
                 if (failure == null) {
                     outageStart = now;
                     outagePause = pause;
-                    logger.warn("Cannot poll task {}, retrying for up to {}: {}", taskId, shortest(outageTolerance, left), translated.getMessage());
+                }
+                if (failure == null || !tolerance.equals(announced)) {
+                    announced = tolerance;
+                    logger.warn("Cannot poll task {}, retrying for up to {}: {}", taskId, shortest(tolerance, left), translated.getMessage());
                 } else {
                     logger.debug("Still cannot poll task {}: {}", taskId, translated.getMessage());
                 }
                 failure = translated.getMessage();
-                var tolerated = outageTolerance.minusNanos(now - outageStart);
+                var tolerated = tolerance.minusNanos(now - outageStart);
                 if (!tolerated.isPositive()) {
                     throw new IllegalStateException(
-                        failure + " Gave up after " + outageTolerance + " without an answer for task '" + taskId
+                        failure + " Gave up after " + tolerance + " without an answer for task '" + taskId
                             + "', which may still be running on XO: check it before starting the action again."
                     );
                 }
@@ -204,10 +228,10 @@ public final class XoTaskWaiter {
         return false;
     }
 
-    // what a retry can fix: a gateway error or no connection at all, but not a TLS failure
+    // what a retry can fix: a gateway error or no connection at all, but not a certificate failure
     private static boolean isOutage(ApiException e) {
         var code = e.getCode();
-        return code == 0 ? !XoErrors.isTlsFailure(e) : code >= 502 && code <= 504;
+        return code == 0 ? !XoErrors.isCertificateFailure(e) : code >= 502 && code <= 504;
     }
 
     // checked after the poll so that a task ended by a successful abort is reported with its own status

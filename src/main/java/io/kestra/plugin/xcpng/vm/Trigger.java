@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @SuperBuilder
 @ToString
@@ -44,10 +45,16 @@ import java.util.Optional;
         The first poll records that baseline and does not fire, unless `emitOnFirstRun` is `true`. Changing `filter`, `fields` or `nameRegex` records a new baseline instead of reporting the difference. \
         A VM that stops matching `filter` or `nameRegex` is reported as `REMOVE`.
 
+        **A lost pool is not a deletion.** When XO loses its connection to a pool, it drops all the objects of that pool until it is back. Before reporting a `REMOVE`, \
+        the trigger checks that XO still has the last known pool of the VM. If it does not, the VM stays in the stored state, nothing is reported and a `WARN` names the pool. \
+        Once the pool is back, such a VM is reported as `UPDATE` if it changed and `REMOVE` if it is gone. So a pool removed for good from XO never yields `REMOVE` for its VMs. \
+        A `REMOVE` can also mean that the VM left `filter` or `nameRegex`: check that the VM is really gone before any destructive action.
+
         This is a polling trigger: a change that is undone between two polls is not seen. Use `io.kestra.plugin.xcpng.vm.RealtimeTrigger` to react as the changes happen. \
         The state grows with the number of VMs and `fields`, so ask only for what you compare.
 
-        Required XO permission: read access to the VMs."""
+        Required XO permission: read access to the VMs and to their pools. When reading a pool answers `403`, \
+        a lost pool cannot be told from a deletion and its VMs are reported as `REMOVE`."""
 )
 @Plugin(
     examples = {
@@ -134,26 +141,29 @@ public class Trigger extends AbstractVmTrigger implements PollingTriggerInterfac
         var rEventTypes = renderedEventTypes(runContext);
         var rEmitOnFirstRun = runContext.render(emitOnFirstRun).as(Boolean.class).orElse(false);
 
-        Map<String, Map<String, Object>> current;
-        try (var client = XoClientFactory.create(XoConnection.of(runContext, this))) {
-            current = XoErrors.call("list /vms", StringUtils.isNotBlank(watch.filter()), () -> watch.fetch(client));
-        }
-
         var signature = watch.signature();
         var kv = runContext.namespaceKv(context.getNamespace());
         var stateKey = stateKey(context);
         var previous = loadState(kv.getValue(stateKey).map(value -> value.value()).orElse(null), signature, logger);
 
+        VmWatch.Known current;
+        try (var client = XoClientFactory.create(XoConnection.of(runContext, this))) {
+            current = XoErrors.call("list /vms", StringUtils.isNotBlank(watch.filter()), () -> {
+                var listed = watch.fetch(client);
+                return previous.isPresent() ? watch.reconcile(client, previous.get(), listed) : listed.asKnown();
+            });
+        }
+
         List<Change> changes;
         if (previous.isPresent()) {
-            changes = VmWatch.diff(previous.get(), current);
+            changes = VmWatch.diff(previous.get().vms(), current.vms());
         } else {
-            changes = rEmitOnFirstRun && !kv.exists(stateKey) ? VmWatch.diff(Map.of(), current) : List.of();
-            logger.info("Recorded the baseline of {} VM(s)", current.size());
+            changes = rEmitOnFirstRun && !kv.exists(stateKey) ? VmWatch.diff(Map.of(), current.vms()) : List.of();
+            logger.info("Recorded the baseline of {} VM(s)", current.vms().size());
         }
-        // an unchanged poll leaves the stored baseline identical, so skip rewriting it
-        if (previous.isEmpty() || !changes.isEmpty()) {
-            kv.put(stateKey, new KVValueAndMetadata(null, Map.of("signature", signature, "vms", current)));
+        // an unchanged poll leaves the stored baseline identical, so skip rewriting it; pools and held VMs can change on their own
+        if (previous.isEmpty() || !changes.isEmpty() || !previous.get().pools().equals(current.pools()) || !previous.get().held().equals(current.held())) {
+            kv.put(stateKey, new KVValueAndMetadata(null, Map.of("signature", signature, "vms", current.vms(), "pools", current.pools(), "held", List.copyOf(current.held()))));
         }
 
         var matching = changes.stream().filter(change -> rEventTypes.contains(change.getEventType())).toList();
@@ -167,7 +177,7 @@ public class Trigger extends AbstractVmTrigger implements PollingTriggerInterfac
     }
 
     @SuppressWarnings("unchecked")
-    private static Optional<Map<String, Map<String, Object>>> loadState(Object stored, String signature, Logger logger) {
+    private static Optional<VmWatch.Known> loadState(Object stored, String signature, Logger logger) {
         if (stored == null) {
             return Optional.empty();
         }
@@ -179,7 +189,10 @@ public class Trigger extends AbstractVmTrigger implements PollingTriggerInterfac
             logger.info("The trigger 'filter', 'fields' or 'nameRegex' changed, recording a new baseline instead of reporting differences");
             return Optional.empty();
         }
-        return Optional.of((Map<String, Map<String, Object>>) vms);
+        // a state written before the pools were kept has neither: its VMs have no known pool
+        var pools = state.get("pools") instanceof Map<?, ?> map ? (Map<String, String>) map : Map.<String, String>of();
+        var held = state.get("held") instanceof List<?> list ? Set.copyOf((List<String>) list) : Set.<String>of();
+        return Optional.of(new VmWatch.Known((Map<String, Map<String, Object>>) vms, pools, held));
     }
 
     // length-prefixed so that ("ab", "c") and ("a", "bc") cannot share a key
