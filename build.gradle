@@ -51,7 +51,7 @@ dependencies {
     compileOnly group: "io.kestra", name: "script", version: kestraVersion
 
     // Xen Orchestra generated SDK and the transitive dependencies it declares as provided/runtime
-    implementation("tech.vates:xenorchestra-generated-sdk:0.1.0") {
+    implementation("tech.vates:xenorchestra-generated-sdk:0.2.0") {
         // Jackson is provided by Kestra core; bundling a second copy in the shadow jar would clash
         exclude group: "com.fasterxml.jackson.core"
         exclude group: "com.fasterxml.jackson.datatype"
