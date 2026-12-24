@@ -1,0 +1,46 @@
+[
+  {
+    "id": "3d6764fe-dc88-42bf-9147-c87d54a73f21",
+    "type": "host",
+    "uuid": "3d6764fe-dc88-42bf-9147-c87d54a73f21",
+    "name_label": "node-01",
+    "name_description": "Moonshot cartridge host",
+    "power_state": "Running",
+    "enabled": true,
+    "address": "10.0.0.11",
+    "version": "8.3.0",
+    "productBrand": "Moonshot",
+    "$pool": "3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "$poolId": "3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "memory": {
+      "usage": 25206964224,
+      "size": 34359738368
+    },
+    "cpus": {
+      "cores": 16,
+      "sockets": 1
+    }
+  },
+  {
+    "id": "0964b29d-9beb-40af-a7ad-22f2d98cae7f",
+    "type": "host",
+    "uuid": "0964b29d-9beb-40af-a7ad-22f2d98cae7f",
+    "name_label": "node-02",
+    "name_description": "Dell R640 compute host",
+    "power_state": "Running",
+    "enabled": true,
+    "address": "10.0.0.12",
+    "version": "8.3.0",
+    "productBrand": "Dell",
+    "$pool": "6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "$poolId": "6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "memory": {
+      "usage": 175904227328,
+      "size": 411243118592
+    },
+    "cpus": {
+      "cores": 40,
+      "sockets": 1
+    }
+  }
+]

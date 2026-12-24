@@ -3,6 +3,7 @@ package io.kestra.plugin.xcpng.backup;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
+import io.kestra.plugin.xcpng.XoStubServer;
 import io.kestra.plugin.xcpng.XoStubServer.Response;
 import org.junit.jupiter.api.Test;
 
@@ -17,10 +18,16 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
@@ -601,6 +608,193 @@ class BackupTasksTest extends AbstractXoStubTest {
 
         assertThat(failure.getMessage(), containsString("Killed: stopped waiting for Xen Orchestra task 'bk-1'"));
         assertThat(stub.requests("POST", "/tasks/bk-1/actions/abort"), hasSize(1));
+    }
+
+    // answers `status` for the first `failures` requests, then `answer`
+    private static Function<XoStubServer.Request, Response> failing(int failures, int status, Function<XoStubServer.Request, Response> answer) {
+        var requests = new AtomicInteger();
+        return request -> requests.incrementAndGet() <= failures ? Response.json(status, "{\"error\":\"bad gateway\"}") : answer.apply(request);
+    }
+
+    private static Function<XoStubServer.Request, Response> ok(String body) {
+        return request -> Response.json(200, body);
+    }
+
+    private RunBackupJob withShortOutage(RunBackupJob task) {
+        task.outage(Duration.ofMillis(20), Duration.ofSeconds(20));
+        return task;
+    }
+
+    @Test
+    void run_backup_job_retries_an_outage_on_every_read_and_starts_the_schedule_once() throws Exception {
+        stub.on("POST", RUN, Response.accepted("t-run"));
+        var startReads = failing(2, 502, ok("{\"start\":1000}"));
+        stub.on("GET", "/tasks/t-run", request -> request.query().contains("fields=start")
+                ? startReads.apply(request)
+                : Response.json(200, "{\"id\":\"t-run\",\"status\":\"success\",\"start\":1000,\"result\":null}"))
+            .on("GET", "/tasks", failing(2, 502, ok("[]")))
+            .on("GET", "/backup-logs", failing(2, 503, ok("[" + backupLog("pending", null) + "]")))
+            .on("GET", "/backup-logs/3000", failing(2, 504, ok(backupLog("success", null))));
+
+        var output = withShortOutage(runFast().build()).run(runContext());
+
+        assertThat(output.getStatus(), is("success"));
+        assertThat(output.getRunStart(), is(1000L));
+        assertThat(output.getBackupLogId(), is("3000"));
+        assertThat(stub.requests("POST", RUN), hasSize(1));
+        assertThat(stub.requests("GET", "/backup-logs/3000"), hasSize(3));
+        // a gateway error is retried, it does not widen the query
+        var queries = stub.requests("GET", "/tasks").stream().map(r -> URLDecoder.decode(r.query(), StandardCharsets.UTF_8)).toList();
+        assertThat(queries, hasSize(3));
+        assertThat(queries, everyItem(containsString("properties:(scheduleId:sched-1)")));
+    }
+
+    @Test
+    void run_backup_job_retries_the_read_of_the_failure_message() {
+        scheduleRunTask();
+        var reads = failing(2, 502, ok(backupTask("bk-1", "failure", "[{\"status\":\"failure\",\"result\":{\"message\":\"remote unreachable\"}}]")));
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", request -> request.query() == null ? reads.apply(request) : Response.json(200, backupTask("bk-1", "failure", null)));
+
+        var e = assertThrows(IllegalStateException.class, () -> withShortOutage(runFast().build()).run(runContext()));
+
+        assertThat(e.getMessage(), containsString("The backup of schedule sched-1 failed"));
+        assertThat(e.getMessage(), containsString("remote unreachable"));
+    }
+
+    @Test
+    void run_backup_job_still_says_the_backup_failed_when_the_failure_message_cannot_be_read() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(200, "[" + backupTaskListItem("bk-1", 2000) + "]"))
+            .on("GET", "/tasks/bk-1", request -> request.query() == null
+                ? Response.json(500, "{\"error\":\"boom\"}")
+                : Response.json(200, backupTask("bk-1", "failure", null)));
+
+        var e = assertThrows(IllegalStateException.class, () -> withShortOutage(runFast().build()).run(runContext()));
+
+        assertThat(e.getMessage(), containsString("The backup of schedule sched-1 failed"));
+        assertThat(e.getMessage(), containsString("the error message could not be read"));
+        assertThat(e.getMessage(), containsString("HTTP 500"));
+    }
+
+    @Test
+    void run_backup_job_fails_at_once_on_an_error_that_is_no_outage() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(403, "{\"error\":\"no\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> withShortOutage(runFast().build()).run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 403"));
+        assertThat(stub.requests("GET", "/tasks"), hasSize(1));
+    }
+
+    @Test
+    void run_backup_job_gives_up_after_the_tolerance_and_warns_against_starting_it_again() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(502, "{\"error\":\"bad gateway\"}"));
+        var task = runFast().build();
+        task.outage(Duration.ofMillis(20), Duration.ofMillis(300));
+
+        var e = assertThrows(IllegalStateException.class, () -> task.run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 502"));
+        assertThat(e.getMessage(), containsString("Gave up after PT0.3S"));
+        assertThat(e.getMessage(), containsString("may still be running on XO"));
+        assertThat(e.getMessage(), containsString("before starting it again"));
+        assertThat(stub.requests("POST", RUN), hasSize(1));
+    }
+
+    @Test
+    void run_backup_job_never_retries_past_the_wait_timeout() {
+        scheduleRunTask();
+        stub.on("GET", "/tasks", Response.json(502, "{\"error\":\"bad gateway\"}"));
+        var task = runFast().waitTimeout(prop(Duration.ofSeconds(2))).build();
+        task.outage(Duration.ofSeconds(30), Duration.ofMinutes(5));
+        var started = System.nanoTime();
+
+        var e = assertThrows(IllegalStateException.class, () -> task.run(runContext()));
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started), lessThan(Duration.ofSeconds(10)));
+        assertThat(e.getMessage(), containsString("wait timeout ran out"));
+        assertThat(e.getMessage(), containsString("before starting it again"));
+    }
+
+    @Test
+    void run_backup_job_does_not_count_an_outage_against_the_lookup_timeout() throws Exception {
+        scheduleRunTask();
+        var reads = new AtomicInteger();
+        var outageEnd = new AtomicLong();
+        // unreachable for 2.5 s, then no backup task yet on the first answer
+        stub.on("GET", "/tasks", request -> {
+                outageEnd.compareAndSet(0, System.nanoTime() + Duration.ofMillis(2500).toNanos());
+                if (System.nanoTime() < outageEnd.get()) {
+                    return Response.json(502, "{\"error\":\"bad gateway\"}");
+                }
+                return Response.json(200, reads.incrementAndGet() == 1 ? "[]" : "[" + backupTaskListItem("bk-1", 2000) + "]");
+            })
+            .on("GET", "/backup-logs", Response.json(200, "[]"))
+            .on("GET", "/tasks/bk-1", Response.json(200, backupTask("bk-1", "success", null)));
+        var task = run().backupLookupTimeout(prop(Duration.ofSeconds(2))).build();
+        task.outage(Duration.ofMillis(100), Duration.ofSeconds(20));
+
+        assertThat(task.run(runContext()).getBackupTaskId(), is("bk-1"));
+    }
+
+    @Test
+    void kill_during_an_outage_pause_stops_the_run_at_once() throws Exception {
+        scheduleRunTask();
+        var waiting = new CountDownLatch(1);
+        stub.on("GET", "/tasks", request -> {
+            waiting.countDown();
+            return Response.json(502, "{\"error\":\"bad gateway\"}");
+        });
+        var task = runFast().build();
+        task.outage(Duration.ofSeconds(30), Duration.ofMinutes(5));
+
+        var failure = killWhileRunning(task, waiting);
+
+        assertThat(failure.getMessage(), containsString("Killed"));
+        assertThat(failure.getMessage(), containsString("may still be running on XO"));
+        assertThat(stub.requests("GET", "/tasks"), hasSize(1));
+    }
+
+    @Test
+    void an_interrupt_during_an_outage_pause_is_not_retried() throws Exception {
+        scheduleRunTask();
+        var waiting = new CountDownLatch(1);
+        stub.on("GET", "/tasks", request -> {
+            waiting.countDown();
+            return Response.json(502, "{\"error\":\"bad gateway\"}");
+        });
+        var task = runFast().build();
+        task.outage(Duration.ofSeconds(30), Duration.ofMinutes(5));
+        var failure = new AtomicReference<Throwable>();
+        var runContext = runContext();
+        var thread = Thread.ofPlatform().start(() -> {
+            try {
+                task.run(runContext);
+            } catch (Exception e) {
+                failure.set(e);
+            }
+        });
+        assertThat(waiting.await(10, TimeUnit.SECONDS), is(true));
+
+        thread.interrupt();
+
+        assertThat(thread.join(Duration.ofSeconds(10)), is(true));
+        assertThat(failure.get(), instanceOf(InterruptedException.class));
+        assertThat(stub.requests("GET", "/tasks"), hasSize(1));
+    }
+
+    @Test
+    void run_backup_job_reads_the_run_start_once_when_not_waiting() throws Exception {
+        stub.on("POST", RUN, Response.accepted("t-run"))
+            .on("GET", "/tasks/t-run", Response.json(502, "{\"error\":\"bad gateway\"}"));
+
+        var output = run().waitForCompletion(prop(false)).build().run(runContext());
+
+        assertThat(output.getRunStart(), nullValue());
+        assertThat(stub.requests("GET", "/tasks/t-run"), hasSize(1));
     }
 
     @Test

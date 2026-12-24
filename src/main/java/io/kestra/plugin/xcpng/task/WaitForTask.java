@@ -1,5 +1,6 @@
 package io.kestra.plugin.xcpng.task;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -11,6 +12,7 @@ import io.kestra.plugin.xcpng.XoTaskOutput;
 import io.kestra.plugin.xcpng.XoTaskWaiter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -19,6 +21,7 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
 
 @SuperBuilder
 @ToString
@@ -66,10 +69,27 @@ public class WaitForTask extends AbstractXoTask implements RunnableTask<WaitForT
     @PluginProperty(group = "main")
     private Property<String> taskId;
 
-    @Schema(title = "Maximum wait", description = "How long to wait for the XO task. Defaults to 30 minutes. When it expires the Kestra task fails and the XO task keeps running.")
+    @Schema(
+        title = "Maximum wait",
+        description = """
+            How long to wait for the XO task. Defaults to 30 minutes. When it expires the Kestra task fails and the XO task keeps running. \
+            An XO that is unreachable or answers `502`, `503` or `504` is retried for up to 5 minutes in a row before the task fails, \
+            but until XO has answered once, a connection failure is only retried for 30 seconds, so that a wrong `url` fails early."""
+    )
     @Builder.Default
     @PluginProperty(group = "execution")
     private Property<Duration> waitTimeout = Property.ofValue(Duration.ofMinutes(30));
+
+    // only tests shorten it
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final transient AtomicReference<Duration> firstAnswerTolerance = new AtomicReference<>(XoTaskWaiter.FIRST_ANSWER_TOLERANCE);
+
+    void firstAnswerTolerance(Duration tolerance) {
+        firstAnswerTolerance.set(tolerance);
+    }
 
     @Override
     public Output run(RunContext runContext) throws Exception {
@@ -77,7 +97,8 @@ public class WaitForTask extends AbstractXoTask implements RunnableTask<WaitForT
         var rTimeout = runContext.render(waitTimeout).as(Duration.class).orElse(Duration.ofMinutes(30));
 
         try (var client = connect(runContext)) {
-            var result = new XoTaskWaiter(client, runContext.logger()).await(rTaskId, rTimeout);
+            var waiter = new XoTaskWaiter(client, runContext.logger()).untilFirstAnswer(firstAnswerTolerance.get());
+            var result = waiter.await(rTaskId, rTimeout);
 
             return Output.builder()
                 .taskId(result.taskId())

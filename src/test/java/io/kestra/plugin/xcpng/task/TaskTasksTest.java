@@ -67,6 +67,17 @@ class TaskTasksTest extends AbstractXoStubTest {
         assertThat(e.getMessage(), containsString("Timed out"));
     }
 
+    @Test
+    void wait_for_task_gives_up_early_on_an_xo_that_never_answered() {
+        var task = WaitForTask.builder().id(id()).type(WaitForTask.class.getName())
+            .url(prop("http://127.0.0.1:1")).token(prop(TOKEN)).taskId(prop("t1")).build();
+        task.firstAnswerTolerance(Duration.ofMillis(200));
+
+        var e = assertThrows(IllegalStateException.class, () -> task.run(runContext()));
+
+        assertThat(e.getMessage(), containsString("Gave up after PT0.2S"));
+    }
+
     private AbortTask.AbortTaskBuilder<?, ?> abort() {
         return AbortTask.builder().id(id()).type(AbortTask.class.getName()).url(prop(stub.url())).token(prop(TOKEN)).taskId(prop("t1"));
     }
@@ -112,6 +123,20 @@ class TaskTasksTest extends AbstractXoStubTest {
 
         assertThat(e.getMessage(), containsString("still running"));
         assertThat(e.getMessage(), containsString("'t1'"));
+    }
+
+    @Test
+    void abort_task_says_when_the_outcome_could_not_be_read() {
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        stub.on("POST", "/tasks/t1/actions/abort", Response.accepted("t1"))
+            .on("GET", "/tasks/t1", request -> reads.incrementAndGet() == 1
+                ? Response.json(200, taskJson("t1", "pending", "null"))
+                : Response.json(503, "{}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> abort().waitTimeout(prop(java.time.Duration.ofSeconds(1))).build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("its outcome could not be read"));
+        assertThat(e.getMessage(), containsString("HTTP 503"));
     }
 
     @Test

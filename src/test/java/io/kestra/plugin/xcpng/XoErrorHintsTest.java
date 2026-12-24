@@ -21,6 +21,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class XoErrorHintsTest extends AbstractXoStubTest {
@@ -74,6 +75,17 @@ class XoErrorHintsTest extends AbstractXoStubTest {
     }
 
     @Test
+    void a_redirect_on_a_one_shot_call_points_at_the_url() {
+        stub.on("GET", "/vms", new Response(302, "", Map.of("Location", "https://xo.example.org/rest/v0/vms")));
+
+        var e = assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 302"));
+        assertThat(e.getMessage(), containsString("check the 'url' (scheme and host)"));
+        assertThat(e.getMessage(), containsString("https://xo.example.org/rest/v0/vms"));
+    }
+
+    @Test
     void a_501_says_the_endpoint_is_not_implemented() {
         stub.on("GET", "/vms", Response.json(501, "{\"error\":\"not implemented\"}"));
 
@@ -81,8 +93,20 @@ class XoErrorHintsTest extends AbstractXoStubTest {
 
         assertThat(e.getMessage(), containsString("HTTP 501"));
         assertThat(e.getMessage(), containsString("does not implement this endpoint"));
+        assertThat(e.getMessage(), containsString("Xen Orchestra is 6.11.0 or later"));
         assertThat(e.getMessage(), not(containsString("internal error")));
         assertThat(e.getMessage(), not(containsString("`filter`")));
+    }
+
+    @Test
+    void a_404_names_the_minimum_xen_orchestra_version() {
+        stub.on("GET", "/vms", Response.json(404, "{\"error\":\"no such route\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("HTTP 404"));
+        assertThat(e.getMessage(), containsString("Xen Orchestra is 6.11.0 or later"));
+        assertThat(e.getMessage(), not(containsString("recent enough")));
     }
 
     @Test
@@ -155,6 +179,49 @@ class XoErrorHintsTest extends AbstractXoStubTest {
         var e = assertThrows(IllegalStateException.class, () -> trigger.eval(mock.getKey(), mock.getValue().context()));
 
         assertThat(e.getMessage(), containsString("call 'list /vms' failed"));
+    }
+
+    @Test
+    void a_refused_evacuation_keeps_the_xo_message_and_says_what_to_do() {
+        var message = "CANNOT_EVACUATE_HOST(NO_HOSTS_AVAILABLE,OpaqueRef:1)";
+
+        var hinted = XoErrors.withXapiHint(message);
+
+        assertThat(hinted, startsWith(message));
+        assertThat(hinted, containsString("single-host pool or VMs on local storage"));
+        assertThat(hinted, containsString("`evacuate: false`"));
+        assertThat(hinted, containsString("at least 2 hosts with shared storage"));
+    }
+
+    @Test
+    void an_evacuation_error_that_nests_a_vm_error_keeps_the_evacuation_hint() {
+        var message = "CANNOT_EVACUATE_HOST(VM_LACKS_FEATURE,OpaqueRef:1)";
+
+        var hinted = XoErrors.withXapiHint(message);
+
+        assertThat(hinted, startsWith(message));
+        assertThat(hinted, containsString("cannot be moved off their host"));
+        assertThat(hinted, containsString("guest tools (PV drivers)"));
+        assertThat(hinted, not(containsString("`force: true`")));
+    }
+
+    @Test
+    void a_plain_vm_lacks_feature_keeps_the_guest_tools_hint() {
+        var hinted = XoErrors.withXapiHint("VM_LACKS_FEATURE(OpaqueRef:1)");
+
+        assertThat(hinted, containsString("wait for the guest to finish booting"));
+        assertThat(hinted, containsString("`force: true`"));
+    }
+
+    @Test
+    void no_hosts_available_says_what_to_do_in_an_xo_answer() {
+        stub.on("GET", "/vms", Response.json(500, "{\"message\":\"NO_HOSTS_AVAILABLE(OpaqueRef:1)\"}"));
+
+        var e = assertThrows(IllegalStateException.class, () -> listVms().build().run(runContext()));
+
+        assertThat(e.getMessage(), containsString("NO_HOSTS_AVAILABLE(OpaqueRef:1)"));
+        assertThat(e.getMessage(), containsString("no host can take the VM"));
+        assertThat(e.getMessage(), containsString("`evacuate: false`"));
     }
 
     private static final Pattern EXAMPLE = Pattern.compile("code = \"\"\"\\n(.*?)\"\"\"", Pattern.DOTALL);

@@ -1,8 +1,8 @@
 group: io.kestra.plugin.xcpng
 name: "xcpng"
 title: "XCP-ng"
-description: "Manage XCP-ng virtual machines, snapshots, templates and backups through Xen Orchestra."
-body: "Tasks built on the Xen Orchestra REST API (/rest/v0) through the official generated Java SDK. Requires Kestra 2.0.0 or later. Authenticate with an XO token or a username and password."
+description: "Manage XCP-ng virtual machines, snapshots, templates, backups, pools and hosts through Xen Orchestra."
+body: "Tasks built on the Xen Orchestra REST API (/rest/v0) through the official generated Java SDK. Requires Kestra 2.0.0 or later and Xen Orchestra 6.11.0 or later (REST API 0.43.1). Authenticate with an XO token or a username and password."
 videos: []
 createdBy: "Kestra Core Team"
 managedBy: "Kestra Core Team"

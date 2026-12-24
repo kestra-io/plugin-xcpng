@@ -8,6 +8,7 @@ import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.xcpng.AbstractXoStubTest;
 import io.kestra.plugin.xcpng.XoStubServer.Response;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +16,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -365,7 +368,164 @@ class TriggerTest extends AbstractXoStubTest {
         var before = Map.of("vm-1", (Map<String, Object>) Map.<String, Object>of("a", 1, "b", Map.of("x", 2L, "y", 3)));
         var after = Map.of("vm-1", (Map<String, Object>) Map.<String, Object>of("b", Map.of("y", 3L, "x", 2), "a", 1L));
 
-        assertThat(Trigger.diff(before, after), empty());
-        assertThat(Trigger.diff(before, Map.of()), hasSize(1));
+        assertThat(VmWatch.diff(before, after), empty());
+        assertThat(VmWatch.diff(before, Map.of()), hasSize(1));
+    }
+
+    private static String pooled(String id, String power) {
+        return "{\"id\":\"" + id + "\",\"name_label\":\"" + id + "\",\"power_state\":\"" + power + "\",\"$pool\":\"pool-1\"}";
+    }
+
+    private void poolAnswers(int status) {
+        stub.on("GET", "/pools/pool-1", Response.json(status, status == 200 ? "{\"id\":\"pool-1\"}" : "{\"error\":\"no\"}"));
+    }
+
+    private static TriggerContextHolder recording(TriggerContextHolder holder, List<String> logs) {
+        var runContext = Mockito.spy(holder.conditionContext().getRunContext());
+        Mockito.doReturn(recordingLogger(logs)).when(runContext).logger();
+        return new TriggerContextHolder(holder.conditionContext().withRunContext(runContext), holder.triggerContext());
+    }
+
+    private static List<String> warnings(List<String> logs) {
+        return logs.stream().filter(line -> line.startsWith("warn: ")).toList();
+    }
+
+    private static Map<?, ?> state(TriggerContextHolder holder) throws Exception {
+        var kv = kv(holder);
+        return (Map<?, ?>) kv.getValue(stateKey(holder, kv)).orElseThrow().value();
+    }
+
+    @Test
+    void a_lost_pool_that_comes_back_reports_nothing_and_is_warned_about_once() throws Exception {
+        var trigger = trigger().build();
+        var logs = new CopyOnWriteArrayList<String>();
+        var holder = recording(context(trigger), logs);
+        var all = vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running"));
+        poll(trigger, holder, all);
+
+        // nothing is stubbed for the pool yet: 404
+        var lost = poll(trigger, holder, vmList());
+        var stillLost = poll(trigger, holder, vmList());
+
+        assertThat(lost.isPresent(), is(false));
+        assertThat(stillLost.isPresent(), is(false));
+        assertThat(stub.requests("GET", "/pools/pool-1"), hasSize(2));
+        assertThat(warnings(logs), contains(containsString("pool pool-1 (disconnected or removed): 2 VM(s)")));
+        assertThat(((Map<?, ?>) state(holder).get("vms")).keySet(), hasSize(2));
+
+        poolAnswers(200);
+        assertThat(poll(trigger, holder, all).isPresent(), is(false));
+        assertThat((List<?>) state(holder).get("held"), empty());
+    }
+
+    @Test
+    void a_vm_deleted_from_a_connected_pool_is_removed_without_its_pool_in_the_output() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
+        poolAnswers(200);
+
+        var result = poll(trigger, holder, vmList(pooled("vm-1", "Running")));
+
+        assertThat(summary(result), contains("REMOVE:vm-2"));
+        assertThat(changes(result).getFirst().get("vm"), is(Map.of("id", "vm-2", "name_label", "vm-2", "power_state", "Running")));
+        assertThat(URLDecoder.decode(stub.requests("GET", "/vms").getFirst().query(), StandardCharsets.UTF_8), containsString("$pool"));
+    }
+
+    @Test
+    void a_vm_deleted_while_its_pool_was_lost_is_removed_once_the_pool_is_back() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
+        assertThat(poll(trigger, holder, vmList()).isPresent(), is(false));
+        poolAnswers(200);
+
+        var result = poll(trigger, holder, vmList(pooled("vm-1", "Halted")));
+
+        assertThat(summary(result), contains("UPDATE:vm-1", "REMOVE:vm-2"));
+    }
+
+    @Test
+    void a_pool_that_cannot_be_read_does_not_hold_its_removed_vms() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running")));
+        poolAnswers(403);
+
+        assertThat(summary(poll(trigger, holder, vmList())), contains("REMOVE:vm-1"));
+    }
+
+    @Test
+    void a_vm_back_between_the_listing_and_the_pool_check_is_not_removed() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running")));
+        var listings = new AtomicInteger();
+        stub.on("GET", "/vms", request -> listings.incrementAndGet() == 1 ? vmList() : vmList(pooled("vm-1", "Halted")));
+        poolAnswers(200);
+
+        var result = trigger.eval(holder.conditionContext(), holder.triggerContext());
+
+        assertThat(summary(result), contains("UPDATE:vm-1"));
+    }
+
+    @Test
+    void a_vm_that_left_the_name_pattern_is_removed_without_asking_about_its_pool() throws Exception {
+        var trigger = trigger().nameRegex(prop("^vm-")).build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running")));
+
+        var result = poll(trigger, holder, vmList("{\"id\":\"vm-1\",\"name_label\":\"old\",\"$pool\":\"pool-1\"}"));
+
+        assertThat(summary(result), contains("REMOVE:vm-1"));
+        assertThat(stub.requests("GET", "/pools/pool-1"), empty());
+    }
+
+    @Test
+    void a_failing_pool_check_loses_nothing() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
+        poolAnswers(500);
+
+        var e = assertThrows(IllegalStateException.class, () -> poll(trigger, holder, vmList(pooled("vm-1", "Halted"))));
+        poolAnswers(200);
+        var recovered = poll(trigger, holder, vmList(pooled("vm-1", "Halted")));
+
+        assertThat(e.getMessage(), containsString("HTTP 500"));
+        assertThat(summary(recovered), contains("UPDATE:vm-1", "REMOVE:vm-2"));
+    }
+
+    @Test
+    void a_state_without_pools_keeps_its_baseline_and_an_unchanged_poll_adds_them() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
+        var kv = kv(holder);
+        var key = stateKey(holder, kv);
+        var old = new HashMap<>(state(holder));
+        old.remove("pools");
+        old.remove("held");
+        kv.put(key, new KVValueAndMetadata(null, old));
+
+        var unchanged = poll(trigger, holder, vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
+
+        assertThat(unchanged.isPresent(), is(false));
+        assertThat(state(holder).get("pools"), is(Map.of("vm-1", "pool-1", "vm-2", "pool-1")));
+    }
+
+    @Test
+    void a_vm_of_a_state_without_pools_is_removed_as_before() throws Exception {
+        var trigger = trigger().build();
+        var holder = context(trigger);
+        poll(trigger, holder, vmList(vm("vm-1", "web-01", "Running")));
+        var kv = kv(holder);
+        var key = stateKey(holder, kv);
+        var old = new HashMap<>(state(holder));
+        old.remove("pools");
+        old.remove("held");
+        kv.put(key, new KVValueAndMetadata(null, old));
+
+        assertThat(summary(poll(trigger, holder, vmList())), contains("REMOVE:vm-1"));
     }
 }

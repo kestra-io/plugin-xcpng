@@ -14,7 +14,7 @@ public final class XoLists {
     // a scalar fails as a list with a bare Jackson error: name the property instead (not chained, to keep a single ERROR line)
     public static <L extends List<?>, I> L render(RunContext runContext, Property<L> property, Class<I> itemType, String name) throws IllegalVariableEvaluationException {
         try {
-            return runContext.render(property).asList(itemType);
+            return runContext.render(XoConnection.uncached(property)).asList(itemType);
         } catch (Exception e) {
             if (!hasCause(e, JsonProcessingException.class)) {
                 throw e;

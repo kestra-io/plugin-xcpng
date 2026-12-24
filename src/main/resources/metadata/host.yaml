@@ -1,0 +1,8 @@
+group: io.kestra.plugin.xcpng.host
+name: "host"
+title: "XCP-ng host"
+description: "Tasks that list XCP-ng hosts and enable or disable them for maintenance."
+body: "Disable a host, optionally evacuating its VMs, before maintenance, and enable it again afterwards. Both actions are XO tasks that wait for completion by default."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "type": "pool",
+    "uuid": "6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "name_label": "pool-01",
+    "name_description": "Lab pool 1",
+    "master": "cfa26844-002e-4844-930b-97fa0fff1c34",
+    "HA_enabled": false,
+    "default_SR": "3465240e-4037-f185-444e-378ddc1df235",
+    "platform_version": "3.4.0",
+    "$pool": "6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "$poolId": "6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "href": "/rest/v0/pools/6e0c5f16-923f-2971-a07d-ad1486f67309",
+    "auto_poweron": true
+  },
+  {
+    "id": "3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "type": "pool",
+    "uuid": "3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "name_label": "pool-02",
+    "name_description": "Lab pool 2",
+    "master": "3d6764fe-dc88-42bf-9147-c87d54a73f21",
+    "HA_enabled": false,
+    "default_SR": "b3f6db91-a48c-a751-6979-029f3d6eca12",
+    "platform_version": "3.4.0",
+    "$pool": "3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "$poolId": "3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "href": "/rest/v0/pools/3679fe1a-d058-4055-b800-d30e1bd2af48",
+    "auto_poweron": false
+  }
+]

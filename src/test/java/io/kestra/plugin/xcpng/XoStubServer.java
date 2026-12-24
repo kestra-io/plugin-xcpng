@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -48,9 +49,16 @@ public final class XoStubServer implements AutoCloseable {
         }
     }
 
+    /** A response that stays open: the handler writes to {@code out} for as long as it likes, and returning ends the stream. */
+    @FunctionalInterface
+    public interface Stream {
+        void serve(Request request, OutputStream out) throws IOException, InterruptedException;
+    }
+
     private final HttpServer server;
     private final ExecutorService executor;
     private final Map<String, Function<Request, Response>> routes = new ConcurrentHashMap<>();
+    private final Map<String, Stream> streams = new ConcurrentHashMap<>();
     private final List<Request> requests = new CopyOnWriteArrayList<>();
 
     private XoStubServer(HttpServer server, ExecutorService executor) {
@@ -78,6 +86,11 @@ public final class XoStubServer implements AutoCloseable {
         return this;
     }
 
+    public XoStubServer onStream(String path, Stream stream) {
+        streams.put("GET /rest/v0" + path, stream);
+        return this;
+    }
+
     public XoStubServer on(String method, String path, Response response) {
         return on(method, path, request -> response);
     }
@@ -101,6 +114,12 @@ public final class XoStubServer implements AutoCloseable {
         );
         requests.add(request);
 
+        var stream = streams.get(request.method() + " " + request.path());
+        if (stream != null) {
+            serve(exchange, request, stream);
+            return;
+        }
+
         var handler = routes.get(request.method() + " " + request.path());
         var response = handler == null
             ? Response.json(404, "{\"error\":\"not stubbed: " + request.method() + " " + request.path() + "\"}")
@@ -113,6 +132,20 @@ public final class XoStubServer implements AutoCloseable {
             exchange.getResponseBody().write(bytes);
         }
         exchange.close();
+    }
+
+    private static void serve(HttpExchange exchange, Request request, Stream stream) throws IOException {
+        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+        exchange.sendResponseHeaders(200, 0);
+        try (var out = exchange.getResponseBody()) {
+            stream.serve(request, out);
+        } catch (IOException ignored) {
+            // the client went away
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            exchange.close();
+        }
     }
 
     @Override
