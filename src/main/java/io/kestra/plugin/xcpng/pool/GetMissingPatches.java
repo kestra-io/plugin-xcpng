@@ -108,16 +108,31 @@ public class GetMissingPatches extends AbstractXoTask implements RunnableTask<Ge
     @Builder
     @Getter
     public static class PatchesOutput implements Output {
-        @Schema(title = "Missing patches", description = "The patches as Xen Orchestra reports them. Empty when the pool is up to date. Set when `fetchType` is `FETCH`.")
+        @Schema(
+            title = "Missing patches",
+            description = """
+                The patches as Xen Orchestra reports them. Empty when the pool is up to date. \
+                Set when `fetchType` is `FETCH`."""
+        )
         private final List<Map<String, Object>> patches;
 
-        @Schema(title = "First missing patch", description = "First patch of the list, or null when the pool is up to date. Set when `fetchType` is `FETCH_ONE`.")
+        @Schema(
+            title = "First missing patch",
+            description = """
+                First patch of the list, or null when the pool is up to date. \
+                Set when `fetchType` is `FETCH_ONE`."""
+        )
         private final Map<String, Object> patch;
 
         @Schema(title = "Number of missing patches", description = "Number of patches the pool is missing, whatever the `fetchType`.")
         private final Integer size;
 
-        @Schema(title = "Stored file", description = "Internal storage URI of the ION file holding all missing patches. Set when `fetchType` is `STORE`.")
+        @Schema(
+            title = "Stored file",
+            description = """
+                Internal storage URI of the ION file holding all missing patches. \
+                Set when `fetchType` is `STORE`."""
+        )
         private final URI uri;
     }
 }

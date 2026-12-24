@@ -188,7 +188,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         stub.on("GET", "/events", Response.json(401, "{\"error\":\"unauthorized\"}"));
         var trigger = RealtimeTrigger.builder().id(id()).type(RealtimeTrigger.class.getName())
             .url(prop(stub.url())).token(parsed("{{ kv('XO_TOKEN') }}")).build();
-        trigger.retryDelay(Duration.ofMillis(200));
+        trigger.timings(t -> t.withRetryDelay(Duration.ofMillis(200)));
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         var kv = mock.getKey().getRunContext().namespaceKv(mock.getValue().context().getNamespace());
         kv.put("XO_TOKEN", new KVValueAndMetadata(null, "revoked-token"));
@@ -204,7 +204,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     @Test
     void a_name_pattern_that_is_fixed_in_the_kv_store_is_used_by_the_next_attempt() throws Exception {
         var trigger = trigger().nameRegex(parsed("{{ kv('NAME_PATTERN') }}")).build();
-        trigger.retryDelay(Duration.ofMillis(200));
+        trigger.timings(t -> t.withRetryDelay(Duration.ofMillis(200)));
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         var kv = mock.getKey().getRunContext().namespaceKv(mock.getValue().context().getNamespace());
         kv.put("NAME_PATTERN", new KVValueAndMetadata(null, "(a+)+$"));
@@ -294,7 +294,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
         vms.set(vmList(vm("vm-1", "web-01", "Running")));
         // no heartbeat: the first connection goes quiet, which is what a proxy cutting the stream looks like
         var trigger = trigger(false).pingTimeout(prop(Duration.ofSeconds(3))).build();
-        trigger.pingTimeoutFloor(Duration.ZERO);
+        trigger.timings(t -> t.withPingTimeoutFloor(Duration.ZERO));
         var first = ready(trigger);
         assertThat(first.id(), is("conn-1"));
 
@@ -421,7 +421,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     void a_repeated_refusal_is_logged_at_error_once_and_the_trigger_fires_once_xo_accepts_it() throws Exception {
         stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
         var trigger = unstubbedStream();
-        trigger.retryDelay(Duration.ofMillis(200));
+        trigger.timings(t -> t.withRetryDelay(Duration.ofMillis(200)));
 
         start(trigger);
         Eventually.await("several attempts", WAIT, () -> stub.requests("GET", "/events").size() >= 3);
@@ -444,7 +444,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     @Test
     void a_refused_first_listing_is_retried_and_the_trigger_recovers() throws Exception {
         var trigger = trigger().build();
-        trigger.retryDelay(Duration.ofMillis(200));
+        trigger.timings(t -> t.withRetryDelay(Duration.ofMillis(200)));
         vms.set(Response.json(403, "{\"error\":\"forbidden\"}"));
 
         start(trigger);
@@ -465,7 +465,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     void a_different_failure_is_logged_again() throws Exception {
         stub.on("GET", "/events", Response.json(403, "{\"error\":\"forbidden\"}"));
         var trigger = unstubbedStream();
-        trigger.retryDelay(Duration.ofMillis(200));
+        trigger.timings(t -> t.withRetryDelay(Duration.ofMillis(200)));
 
         start(trigger);
         Eventually.await("the first failure", WAIT, () -> logs("error").size() == 1);
@@ -542,7 +542,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     @Test
     void a_vm_that_starts_matching_through_an_unwatched_field_is_listed_again_and_its_next_change_is_an_update() throws Exception {
         var trigger = trigger().filter(prop("tags:prod")).eventType(prop(List.of(Trigger.EventType.UPDATE))).build();
-        trigger.resyncInterval(Duration.ofMillis(300));
+        trigger.timings(t -> t.withResyncInterval(Duration.ofMillis(300)));
         var connection = ready(trigger);
 
         // tagged: XO sends no event, `tags` is not subscribed to
@@ -562,7 +562,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     void a_vm_that_stops_matching_through_an_unwatched_field_is_removed_without_any_event_or_reconnect() throws Exception {
         vms.set(vmList(taggedVm("Running")));
         var trigger = trigger().filter(prop("tags:prod")).build();
-        trigger.resyncInterval(Duration.ofMillis(300));
+        trigger.timings(t -> t.withResyncInterval(Duration.ofMillis(300)));
         ready(trigger);
 
         vms.set(vmList());
@@ -578,7 +578,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     void a_busy_stream_does_not_hold_the_periodic_listing_back() throws Exception {
         vms.set(vmList(taggedVm("Running")));
         var trigger = trigger().filter(prop("tags:prod")).build();
-        trigger.resyncInterval(Duration.ofMillis(500));
+        trigger.timings(t -> t.withResyncInterval(Duration.ofMillis(500)));
         var connection = ready(trigger);
         var before = listingsOfAllVms();
 
@@ -595,7 +595,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     @Test
     void without_a_filter_the_vms_are_not_listed_periodically() throws Exception {
         var trigger = trigger().build();
-        trigger.resyncInterval(Duration.ofMillis(100));
+        trigger.timings(t -> t.withResyncInterval(Duration.ofMillis(100)));
         ready(trigger);
 
         Thread.sleep(1500);
@@ -606,7 +606,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     @Test
     void only_a_connection_that_was_synced_long_enough_starts_the_backoff_over() throws Exception {
         var trigger = unstubbedStream();
-        trigger.stableAfter(Duration.ofSeconds(1));
+        trigger.timings(t -> t.withStableAfter(Duration.ofSeconds(1)));
         // two attempts that last longer than `stableAfter` but never get to be subscribed
         stub.on("GET", "/events", request -> {
             try {
@@ -688,7 +688,7 @@ class RealtimeTriggerTest extends AbstractXoStubTest {
     void a_vm_deleted_while_its_pool_was_lost_is_removed_by_a_listing_once_the_pool_is_back() throws Exception {
         vms.set(vmList(pooled("vm-1", "Running"), pooled("vm-2", "Running")));
         var trigger = trigger().build();
-        trigger.resyncInterval(Duration.ofMillis(300));
+        trigger.timings(t -> t.withResyncInterval(Duration.ofMillis(300)));
         var connection = ready(trigger);
 
         loseThePool(connection, "vm-1", "vm-2");

@@ -25,6 +25,7 @@ import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
+import lombok.With;
 import lombok.experimental.SuperBuilder;
 import org.apache.commons.lang3.StringUtils;
 import org.reactivestreams.Publisher;
@@ -42,6 +43,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 @SuperBuilder
 @ToString
@@ -156,6 +158,20 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
     private static final Duration XO_PING_INTERVAL = Duration.ofSeconds(30);
     // XO sends no event for a change of a field that only the filter reads: listing again is how it gets seen
     private static final Duration FILTER_RESYNC_INTERVAL = Duration.ofMinutes(1);
+    private static final Timings DEFAULT_TIMINGS = new Timings(MAX_BACKOFF, FILTER_RESYNC_INTERVAL, STABLE_AFTER, XO_PING_INTERVAL);
+
+    @With
+    record Timings(
+        // the wait after a failure that would repeat
+        Duration retryDelay,
+        // how often the VMs are listed again when a `filter` is set or VMs of a lost pool are held
+        Duration resyncInterval,
+        // how long a synced connection lasts before a drop starts the backoff over
+        Duration stableAfter,
+        // `pingTimeout` must be longer than this
+        Duration pingTimeoutFloor
+    ) {
+    }
 
     @Schema(
         title = "Ping timeout",
@@ -184,48 +200,15 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
     @ToString.Exclude
     private final transient CountDownLatch waitForTermination = new CountDownLatch(1);
 
-    // the wait after a failure that would repeat: only tests shorten it
+    // only tests shorten these
     @JsonIgnore
     @Getter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
-    private final transient AtomicReference<Duration> retryDelay = new AtomicReference<>(MAX_BACKOFF);
+    private final transient AtomicReference<Timings> timings = new AtomicReference<>(DEFAULT_TIMINGS);
 
-    void retryDelay(Duration delay) {
-        retryDelay.set(delay);
-    }
-
-    // how often the VMs are listed again when a `filter` is set or VMs of a lost pool are held: only tests shorten it
-    @JsonIgnore
-    @Getter(AccessLevel.NONE)
-    @EqualsAndHashCode.Exclude
-    @ToString.Exclude
-    private final transient AtomicReference<Duration> resyncInterval = new AtomicReference<>(FILTER_RESYNC_INTERVAL);
-
-    void resyncInterval(Duration interval) {
-        resyncInterval.set(interval);
-    }
-
-    // how long a synced connection lasts before a drop starts the backoff over: only tests shorten it
-    @JsonIgnore
-    @Getter(AccessLevel.NONE)
-    @EqualsAndHashCode.Exclude
-    @ToString.Exclude
-    private final transient AtomicReference<Duration> stableAfter = new AtomicReference<>(STABLE_AFTER);
-
-    void stableAfter(Duration duration) {
-        stableAfter.set(duration);
-    }
-
-    // `pingTimeout` must be longer than this: only tests lower it
-    @JsonIgnore
-    @Getter(AccessLevel.NONE)
-    @EqualsAndHashCode.Exclude
-    @ToString.Exclude
-    private final transient AtomicReference<Duration> pingTimeoutFloor = new AtomicReference<>(XO_PING_INTERVAL);
-
-    void pingTimeoutFloor(Duration floor) {
-        pingTimeoutFloor.set(floor);
+    void timings(UnaryOperator<Timings> change) {
+        timings.updateAndGet(change);
     }
 
     // nothing here throws: Kestra restarts a realtime trigger that fails about once a second, so even an invalid property is retried by the listener
@@ -271,7 +254,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
 
         private void configure() throws Exception {
             var rPingTimeout = runContext.render(XoConnection.uncached(pingTimeout)).as(Duration.class).orElse(DEFAULT_PING_TIMEOUT);
-            var floor = pingTimeoutFloor.get();
+            var floor = timings.get().pingTimeoutFloor();
             if (rPingTimeout.compareTo(floor) <= 0) {
                 throw new IllegalArgumentException("'pingTimeout' must be longer than " + floor + " but was " + rPingTimeout
                     + ": Xen Orchestra only pings every " + XO_PING_INTERVAL.toSeconds() + " seconds, so a shorter one drops healthy connections");
@@ -311,7 +294,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     if (!running()) {
                         return;
                     }
-                    if (syncedAt != null && Duration.ofNanos(System.nanoTime() - syncedAt).compareTo(stableAfter.get()) >= 0) {
+                    if (syncedAt != null && Duration.ofNanos(System.nanoTime() - syncedAt).compareTo(timings.get().stableAfter()) >= 0) {
                         backoff = INITIAL_BACKOFF;
                     }
                     logger.warn("Lost the Xen Orchestra event stream: {}. Reconnecting in {}", withoutPeriod(e.getMessage()), backoff);
@@ -322,7 +305,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                         return;
                     }
                     var message = withoutPeriod(Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
-                    var delay = retryDelay.get();
+                    var delay = timings.get().retryDelay();
                     if (message.equals(reported)) {
                         logger.debug("The VM event trigger still cannot run: {}", message);
                     } else {
@@ -370,7 +353,7 @@ public class RealtimeTrigger extends AbstractVmTrigger implements RealtimeTrigge
                     handle(client, event);
                 }
                 // checked after every event too, so that a busy stream does not hold the listing back
-                if ((StringUtils.isNotBlank(watch.filter()) || watch.holding()) && watch.sinceListed().compareTo(resyncInterval.get()) >= 0) {
+                if ((StringUtils.isNotBlank(watch.filter()) || watch.holding()) && watch.sinceListed().compareTo(timings.get().resyncInterval()) >= 0) {
                     sync(client, Listing.PERIODIC);
                 }
             }
