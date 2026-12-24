@@ -81,8 +81,9 @@ import java.util.function.UnaryOperator;
         Only VMs already known are protected. A pool that XO has not connected when the trigger takes its baseline, at each start or restart (not on a reconnect of the event stream), for example when Kestra and XO restart together, is not in it: \
         when the pool comes back, each of its VMs is reported as `ADD`.
 
-        On Kestra 2.0.16 and 2.1.1 (where this was observed), saving a flow whose realtime trigger did not change starts a second listener without stopping the first, so each event runs the flow twice until the worker restarts. \
-        This is Kestra core behaviour, also seen with the Redis realtime trigger.
+        On Kestra up to 2.0.17 and 2.1.2, saving a flow without changing anything in it starts one more listener without stopping the first, so each event runs the flow once per listener. \
+        The extra listener keeps firing after the trigger is disabled or the flow is deleted, until the worker restarts. \
+        This is a [Kestra core issue](https://github.com/kestra-io/kestra/issues/23734) that affects every realtime trigger. Saving an actual change to the flow does not add a listener.
 
         A failure that retrying quickly cannot fix (refused credentials or permissions such as `401` or `403`, a `404` or `501` from an older XO, a redirect, an answer that is not an event stream, a refused subscription or listing, a refused certificate, or an invalid property) \
         does not fail the trigger, because Kestra restarts a failed realtime trigger at once. It is logged once at `ERROR` with what to fix (again only when the message changes), and the trigger tries again every minute, so it recovers by itself once the cause is fixed. \
